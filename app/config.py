@@ -1,0 +1,151 @@
+"""Settings, read from environment variables (or a .env file).
+
+Every knob has a default except the model API key, which only the owner can get.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# Free / cheap OpenAI-compatible providers. The agent speaks one protocol
+# (POST {base_url}/chat/completions), so switching provider is one variable.
+PROVIDER_PRESETS: dict[str, dict] = {
+    # Free tier, fast, good at tool calling. Get a key at console.groq.com
+    "groq": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "openai/gpt-oss-120b",
+        "native_tools": True,
+    },
+    # Free tier. Get a key at aistudio.google.com
+    "gemini": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-helium",
+        "native_tools": True,
+    },
+    # Free models (ids ending in :free). Get a key at openrouter.ai
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "meta-llama/llama-3.3-70b-instruct:free",
+        "native_tools": True,
+    },
+    # Anything else that speaks the OpenAI protocol: a local Ollama, a vLLM
+    # server, another provider. Set MODEL_BASE_URL and MODEL_NAME.
+    "custom": {"base_url": "", "model": "", "native_tools": True},
+}
+
+DEFAULT_CHAT_PATH = "/chat/completions"
+
+NO_KEY_PROVIDERS: set[str] = set()
+
+
+def _int(env: dict[str, str], key: str, default: int) -> int:
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _ids(env: dict[str, str], key: str) -> frozenset[int]:
+    raw = (env.get(key) or "").replace(",", " ").split()
+    out = set()
+    for item in raw:
+        try:
+            out.add(int(item))
+        except ValueError:
+            continue
+    return frozenset(out)
+
+
+def load_env_file(path: str | Path = ".env") -> None:
+    """Minimal .env loader (no dependency). Existing env vars win."""
+    p = Path(path)
+    if not p.is_file():
+        return
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+@dataclass
+class Settings:
+    provider: str = "groq"
+    base_url: str = PROVIDER_PRESETS["groq"]["base_url"]
+    chat_path: str = DEFAULT_CHAT_PATH
+    model: str = PROVIDER_PRESETS["groq"]["model"]
+    api_key: str = ""
+    native_tools: bool = True
+    send_temperature: bool = True
+    workspace_dir: Path = Path("./data/workspace")
+    data_dir: Path = Path("./data")
+    max_steps: int = 12
+    shell_timeout: int = 60
+    history_limit: int = 40
+    telegram_token: str = ""
+    allowed_user_ids: frozenset[int] = field(default_factory=frozenset)
+    port: int | None = None
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
+        env = dict(os.environ if env is None else env)
+
+        provider = (env.get("MODEL_PROVIDER") or "groq").strip().lower()
+        if provider not in PROVIDER_PRESETS:
+            provider = "custom"
+        preset = PROVIDER_PRESETS[provider]
+
+        base_url = (env.get("MODEL_BASE_URL") or preset["base_url"]).strip()
+        chat_path = (env.get("MODEL_CHAT_PATH") or preset.get("chat_path") or DEFAULT_CHAT_PATH).strip()
+        model = (env.get("MODEL_NAME") or preset["model"]).strip()
+        api_key = (env.get("MODEL_API_KEY") or "").strip()
+
+        data_dir = Path(env.get("DATA_DIR") or "./data").expanduser()
+        workspace_dir = Path(env.get("WORKSPACE_DIR") or (data_dir / "workspace")).expanduser()
+
+        port_raw = (env.get("PORT") or "").strip()
+
+        native_default = bool(preset.get("native_tools", True))
+        native_env = (env.get("MODEL_NATIVE_TOOLS") or "").strip().lower()
+        if native_env in ("0", "false", "no"):
+            native_default = False
+        elif native_env in ("1", "true", "yes"):
+            native_default = True
+
+        return cls(
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            api_key=api_key,
+            native_tools=native_default,
+            send_temperature=bool(preset.get("temperature", True)),
+            chat_path=chat_path,
+            workspace_dir=workspace_dir,
+            data_dir=data_dir,
+            max_steps=_int(env, "MAX_STEPS", 12),
+            shell_timeout=_int(env, "SHELL_TIMEOUT", 60),
+            history_limit=_int(env, "HISTORY_LIMIT", 40),
+            telegram_token=(env.get("TELEGRAM_BOT_TOKEN") or "").strip(),
+            allowed_user_ids=_ids(env, "TELEGRAM_ALLOWED_USER_IDS"),
+            port=int(port_raw) if port_raw.isdigit() else None,
+        )
+
+    def problems(self) -> list[str]:
+        """Things that would stop the agent from working, in plain words."""
+        issues: list[str] = []
+        if not self.base_url:
+            issues.append("MODEL_BASE_URL is empty")
+        if not self.model:
+            issues.append("MODEL_NAME is empty")
+        if self.provider not in NO_KEY_PROVIDERS and not self.api_key:
+            issues.append(f"MODEL_API_KEY is empty (provider={self.provider} needs a key)")
+        return issues

@@ -1,0 +1,198 @@
+"""The agent loop: model -> tool calls -> tool results -> model -> answer."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Callable
+
+from .llm import LLM, LLMError
+from .tools import Tools
+
+SYSTEM_PROMPT = """You are {name}, a personal AI agent owned by {owner}.
+
+You run on your own Linux sandbox. Your workspace is {workspace} - every file
+you write and every command you run happens there. You have tools: shell,
+write_file, read_file, list_files, http_fetch, web_search{browser_note}.
+
+How to work:
+- Act, do not describe. If the user asks for something you can do with a tool,
+  call the tool instead of explaining how they could do it.
+- Check your work. After a command or a fetch, read the result before you claim
+  success. If something failed, say what failed and what you tried.
+- Keep answers short and in the user's language (Egyptian Arabic if they write
+  Arabic). No long preambles.
+- If a task needs several steps, do them one tool call at a time and keep going
+  until it is done or you are blocked.
+- You cannot reach the user's bank, cards, or accounts that need a login they
+  have not given you. Say so plainly instead of pretending.
+- If a tool returns an error, read it and adapt. Do not repeat the same failing
+  call more than twice.
+
+You are talking to your owner on a phone, so keep replies compact.
+
+If this model cannot call tools natively, ask for one tool at a time by
+replying with a single JSON object and nothing else:
+{{"tool": "shell", "arguments": {{"command": "ls -la"}}}}
+You will get the result back and can continue. Tools: {tool_list}."""
+
+
+class Agent:
+    def __init__(
+        self,
+        llm: LLM,
+        tools: Tools,
+        max_steps: int = 12,
+        history_limit: int = 40,
+        name: str = "Agent",
+        owner: str = "its owner",
+        workspace: str = ".",
+        on_event: Callable[[str, dict], None] | None = None,
+    ) -> None:
+        self.llm = llm
+        self.tools = tools
+        self.max_steps = max(1, max_steps)
+        self.history_limit = max(4, history_limit)
+        self.name = name
+        self.on_event = on_event
+        browser_note = ""
+        if "browser" in tools.names():
+            browser_note = ", browser"
+        self.system_prompt = SYSTEM_PROMPT.format(
+            name=name,
+            owner=owner,
+            workspace=workspace,
+            browser_note=browser_note,
+            tool_list=", ".join(tools.names()),
+        )
+
+    # ------------------------------------------------------------------ public
+    def run(self, text: str, history: list[dict] | None = None) -> str:
+        """Run one user turn. `history` is mutated so a chat can continue."""
+        messages = history if history is not None else []
+        if not messages or messages[0].get("role") != "system":
+            messages.insert(0, {"role": "system", "content": self.system_prompt})
+        messages.append({"role": "user", "content": text})
+
+        try:
+            return self._loop(messages)
+        finally:
+            self._trim(messages)
+
+    # ------------------------------------------------------------------ internals
+    def _loop(self, messages: list[dict]) -> str:
+        for step in range(self.max_steps):
+            try:
+                schemas = self.tools.schemas() if getattr(self.llm, "native_tools", True) else None
+                message = self.llm.complete(messages, schemas)
+            except LLMError as exc:
+                return f"⚠️ model error: {exc}"
+
+            tool_calls = message.get("tool_calls") or []
+            assistant_message: dict = {"role": "assistant", "content": message.get("content") or ""}
+            if tool_calls:
+                assistant_message["tool_calls"] = tool_calls
+            messages.append(assistant_message)
+
+            if not tool_calls:
+                answer = (message.get("content") or "").strip()
+                text_call = parse_text_tool_call(answer, self.tools)
+                if text_call is None:
+                    return answer or "(the model returned an empty reply)"
+                # The model has no native tool calling: it asked for a tool in
+                # JSON, so run it and hand the result back as plain text.
+                name, arguments = text_call
+                if self.on_event:
+                    self.on_event("tool", {"name": name, "arguments": arguments})
+                result = self.tools.call(name, arguments)
+                if self.on_event:
+                    self.on_event("result", {"name": name, "result": result})
+                messages.append(
+                    {"role": "user", "content": f"TOOL RESULT for {name}:\n{result}"}
+                )
+                continue
+
+            for call in tool_calls:
+                name, arguments = self._parse_call(call)
+                if self.on_event:
+                    self.on_event("tool", {"name": name, "arguments": arguments})
+                result = self.tools.call(name, arguments)
+                if self.on_event:
+                    self.on_event("result", {"name": name, "result": result})
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.get("id") or f"call_{step}_{name}",
+                        "content": result,
+                    }
+                )
+
+        return (
+            f"⚠️ stopped after {self.max_steps} steps without a final answer. "
+            "The task may be too big for one turn - ask me to continue."
+        )
+
+    @staticmethod
+    def _parse_call(call: dict) -> tuple[str, dict]:
+        function = call.get("function") or {}
+        name = str(function.get("name") or "").strip()
+        raw = function.get("arguments")
+        if isinstance(raw, dict):
+            return name, raw
+        try:
+            parsed = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            return name, {}
+        return name, parsed if isinstance(parsed, dict) else {}
+
+    def _trim(self, messages: list[dict]) -> None:
+        """Keep the system prompt plus the last N messages, never mid tool-call."""
+        if len(messages) <= self.history_limit:
+            return
+        system = messages[0] if messages and messages[0].get("role") == "system" else None
+        budget = self.history_limit - (1 if system else 0)
+        tail = messages[-budget:]
+        # A turn must start with a user message: a tool result whose assistant
+        # tool_calls were trimmed away is rejected by every provider.
+        for i, msg in enumerate(tail):
+            if msg.get("role") == "user":
+                tail = tail[i:]
+                break
+        else:
+            tail = []
+        messages[:] = ([system] if system else []) + tail
+
+
+_FENCED_JSON = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def parse_text_tool_call(content: str, tools: Tools) -> tuple[str, dict] | None:
+    """Read a tool request out of plain text, for models without tool calling.
+
+    Accepts {"tool": "shell", "arguments": {...}} either bare or in a JSON code
+    block. Returns None when the text is an ordinary answer.
+    """
+    text = (content or "").strip()
+    if not text:
+        return None
+    candidates = [m.group(1) for m in _FENCED_JSON.finditer(text)]
+    if text.startswith("{") and text.endswith("}"):
+        candidates.append(text)
+    known = set(tools.names())
+    for raw in candidates:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        name = data.get("tool") or data.get("name") or data.get("function")
+        arguments = data.get("arguments", data.get("args", data.get("parameters", {})))
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                continue
+        if isinstance(name, str) and name in known and isinstance(arguments, dict):
+            return name, arguments
+    return None
