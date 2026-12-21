@@ -1,5 +1,7 @@
 # Mobile AI Agent
 
+[![tests](https://github.com/mohamedelbakry/mobile-ai-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamedelbakry/mobile-ai-agent/actions/workflows/tests.yml)
+
 A small, self-hosted AI agent with real tools — shell, files, HTTP, web search and an
 optional headless browser — driven by a model in a loop and controlled from Telegram.
 

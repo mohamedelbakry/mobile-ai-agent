@@ -1,5 +1,7 @@
 # أجنتك الخاص — Mobile AI Agent
 
+[![tests](https://github.com/mohamedelbakry/mobile-ai-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamedelbakry/mobile-ai-agent/actions/workflows/tests.yml)
+
 أجنت ببيئة وأدوات حقيقية، مش بوت شات. بيشتغل على سيرفر أو على موبايلك، وبتكلمه من تيليجرام.
 الموديل بيشتغل في حلقة: يطلب أداة، يشوف النتيجة، يقرر الخطوة اللي بعدها، لحد ما يخلص الطلب.
 
