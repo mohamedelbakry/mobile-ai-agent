@@ -438,6 +438,7 @@ class Jobs:
         self._queue = queue.Queue()
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
+        threading.Thread(target=self.watchdog, daemon=True).start()
 
     def submit(self, message: str) -> str:
         job_id = uuid.uuid4().hex[:16]
@@ -446,7 +447,7 @@ class Jobs:
             self._order.append(job_id)
             while len(self._order) > self.keep:
                 self._jobs.pop(self._order.popleft(), None)
-        self._queue.put((job_id, message))
+        self._queue.put((job_id, message, time.monotonic()))
         return job_id
 
     def get(self, job_id: str):
@@ -492,11 +493,36 @@ class Jobs:
 
     def _run(self) -> None:
         while True:
-            job_id, message = self._queue.get()
-            result = self._work(message)
-            with self._lock:
-                if job_id in self._jobs:
-                    self._jobs[job_id] = result
+            job_id, message, queued_at = self._queue.get()
+            waited = time.monotonic() - queued_at
+            if waited > 5:
+                print(f"job waited {waited:.0f}s in the queue", flush=True)
+            try:
+                result = self._work(message)
+            except Exception as exc:  # noqa: BLE001
+                # Whatever went wrong, this job ends and the loop keeps going: a
+                # worker that dies leaves every later message pending forever.
+                print(f"job crashed: {type(exc).__name__}", flush=True)
+                result = {"status": "error", "reply": "", "error": type(exc).__name__}
+            try:
+                with self._lock:
+                    if job_id in self._jobs:
+                        self._jobs[job_id] = result
+            except Exception as exc:  # noqa: BLE001
+                print(f"could not store a result: {type(exc).__name__}", flush=True)
+
+    def watchdog(self, every: float = 15.0) -> None:
+        """Bring the worker back if it ever stops, and say so in the log.
+
+        The queue is the only way a message becomes an answer. If its thread is
+        gone, nothing else notices: the page just spins. This notices.
+        """
+        while True:
+            time.sleep(every)
+            if not self._worker.is_alive():
+                print("worker was gone; restarting it", flush=True)
+                self._worker = threading.Thread(target=self._run, daemon=True)
+                self._worker.start()
 
 
 def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, devices=None):

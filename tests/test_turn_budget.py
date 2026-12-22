@@ -78,3 +78,50 @@ class JobsTimeoutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerResilienceTest(unittest.TestCase):
+    """A dead or crashing worker must not leave messages unanswered."""
+
+    def test_a_crashing_job_does_not_kill_the_worker(self):
+        calls = {"n": 0}
+
+        def respond(key, text):
+            calls["n"] += 1
+            if text == "boom":
+                raise RuntimeError("something broke outside the usual path")
+            return "fine"
+
+        jobs = Jobs(respond, timeout=5)
+        jobs.submit("boom")
+        ok_id = jobs.submit("ok")
+        deadline = time.time() + 10
+        got = None
+        while time.time() < deadline:
+            got = jobs.get(ok_id)
+            if got and got["status"] != "pending":
+                break
+            time.sleep(0.1)
+        self.assertEqual(got["status"], "done")
+        self.assertEqual(got["reply"], "fine")
+
+    def test_a_dead_worker_is_restarted_by_the_watchdog(self):
+        def respond(key, text):
+            return "alive"
+
+        jobs = Jobs(respond, timeout=5)
+        # kill the worker on purpose
+        jobs._worker = type("Dead", (), {"is_alive": lambda self: False})()
+        import threading
+
+        threading.Thread(target=jobs.watchdog, kwargs={"every": 0.2}, daemon=True).start()
+        job_id = jobs.submit("anything")
+        deadline = time.time() + 10
+        got = None
+        while time.time() < deadline:
+            got = jobs.get(job_id)
+            if got and got["status"] != "pending":
+                break
+            time.sleep(0.2)
+        self.assertEqual(got["status"], "done")
+        self.assertEqual(got["reply"], "alive")
