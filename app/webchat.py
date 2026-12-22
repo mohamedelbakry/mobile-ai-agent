@@ -32,6 +32,32 @@ RATE_LIMIT = 20  # requests per minute per key
 RATE_WINDOW = 60.0
 MAX_MESSAGE = 4_000
 
+PRIVATE_PAGE = """<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0f14">
+<title>\u0633\u0646\u062f</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0f14; color: #e8eef6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { min-height: 100%; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; padding: 28px; text-align: center; }
+  h1 { font-size: 26px; margin: 0; color: #60a5fa; }
+  p { margin: 0; line-height: 1.7; font-size: 16px; color: #b9c6d4; max-width: 32ch; }
+</style>
+</head>
+<body>
+<main>
+  <h1>\u0633\u0646\u062f</h1>
+  <p>\u062f\u0647 \u0645\u0633\u0627\u0639\u062f \u062e\u0627\u0635 \u0628\u0645\u062d\u0645\u062f\u060c \u0645\u0634 \u0644\u0644\u0639\u0627\u0645.</p>
+  <p>\u0627\u0641\u062a\u062d\u0647 \u0645\u0646 \u0627\u0644\u0644\u064a\u0646\u0643 \u0627\u0644\u062e\u0627\u0635 \u0628\u064a\u0643 \u0623\u0648 \u0645\u0646 \u0627\u0644\u062a\u0637\u0628\u064a\u0642.</p>
+</main>
+</body>
+</html>
+"""
+
 PAGE = """<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -105,8 +131,11 @@ PAGE = """<!DOCTYPE html>
 
   // One upload at a time, progress shown in the chat itself, and a plain Arabic
   // sentence when it fails - never a silent nothing.
-  function upload(blob, name, label) {
-    var chip = add('\u23F3 ' + label, 'it');
+  function upload(blob, name, label, isVoice) {
+    var waiting = isVoice
+      ? '\U0001F3A4 \u0628\u064A\u0641\u0631\u0651\u063A \u0627\u0644\u0635\u0648\u062A...'
+      : '\u23F3 ' + label;
+    var chip = add(waiting, 'it');
     return new Promise(function (resolve) {
       var xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/upload');
@@ -115,15 +144,20 @@ PAGE = """<!DOCTYPE html>
       if (KEY) xhr.setRequestHeader('X-Sanad-Key', KEY);
       xhr.upload.onprogress = function (e) {
         if (e.lengthComputable) {
-          chip.textContent = '\u23F3 ' + label + ' ' + Math.round(e.loaded / e.total * 100) + '%';
+          chip.textContent = waiting + ' ' + Math.round(e.loaded / e.total * 100) + '%';
         }
       };
       xhr.onload = function () {
         var data = {};
         try { data = JSON.parse(xhr.responseText); } catch (err) {}
         if (xhr.status === 200 && data.path) {
-          chip.className = 'msg it';
-          chip.textContent = '\U0001F4CE ' + label;
+          if (isVoice && data.transcript) {
+            chip.className = 'msg me';
+            chip.textContent = '\U0001F3A4 ' + data.transcript;
+          } else {
+            chip.className = 'msg it';
+            chip.textContent = '\U0001F4CE ' + label;
+          }
           return resolve(data.path);
         }
         chip.className = 'msg err';
@@ -172,7 +206,7 @@ PAGE = """<!DOCTYPE html>
         stream.getTracks().forEach(function (t) { t.stop(); });
         var type = (chunks[0] && chunks[0].type) || 'audio/webm';
         var ext = type.indexOf('mp4') >= 0 ? '.m4a' : '.webm';
-        upload(new Blob(chunks, { type: type }), 'voice' + ext, '\u0641\u0648\u064a\u0633 \u0646\u0648\u062a').then(function (p) {
+        upload(new Blob(chunks, { type: type }), 'voice' + ext, '\u0641\u0648\u064a\u0633 \u0646\u0648\u062a', true).then(function (p) {
           if (p) pending.push(p);
         });
       };
@@ -188,7 +222,7 @@ PAGE = """<!DOCTYPE html>
     var f = micInput.files && micInput.files[0];
     micInput.value = '';
     if (!f) return;
-    upload(f, f.name || 'voice.m4a', '\u0641\u0648\u064a\u0633 \u0646\u0648\u062a').then(function (p) {
+    upload(f, f.name || 'voice.m4a', '\u0641\u0648\u064a\u0633 \u0646\u0648\u062a', true).then(function (p) {
       if (p) pending.push(p);
     });
   });
@@ -361,7 +395,7 @@ class Jobs:
                     self._jobs[job_id] = result
 
 
-def _make_handler(respond, status: str, token: str, agent_name: str, attach=None):
+def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, entry_token: str = ""):
     line = f"{agent_name} is up ({status})" if status else f"{agent_name} is running"
     limiter = RateLimiter()
     jobs = Jobs(respond)
@@ -430,6 +464,25 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                 )
             if path == "/icon.svg":
                 return self._send(200, ICON.encode("utf-8"), "image/svg+xml")
+            if path.startswith("/u/"):
+                # The personal link. Opening it once sets the same HttpOnly cookie
+                # the ?k= flow sets, so he never has to paste anything. Rotating
+                # SANAD_ENTRY_TOKEN kills every old link; the API key is untouched.
+                given = unquote(path[3:].strip("/"))
+                if token and entry_token and hmac.compare_digest(given, entry_token):
+                    return self._send(
+                        302,
+                        b"",
+                        "text/plain; charset=utf-8",
+                        {
+                            "Location": "/chat",
+                            "Set-Cookie": (
+                                f"{COOKIE}={token}; Path=/; Max-Age=31536000; "
+                                "HttpOnly; Secure; SameSite=Strict"
+                            ),
+                        },
+                    )
+                return self._text(404, "not found\n")
             if path in ("/chat", "/app"):
                 extra = {}
                 given = query.get("k", [""])[0]
@@ -437,6 +490,13 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                     extra["Set-Cookie"] = (
                         f"{COOKIE}={given}; Path=/; Max-Age=2592000; HttpOnly; "
                         "Secure; SameSite=Strict"
+                    )
+                elif not key_matches(self._cookie_key(), token) and not (
+                    given and key_matches(given, token)
+                ):
+                    # No door key: say it is private, do not show a chat that cannot work.
+                    return self._send(
+                        200, PRIVATE_PAGE.encode("utf-8"), "text/html; charset=utf-8", extra
                     )
                 return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8", extra)
             if path == "/":
@@ -484,10 +544,19 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                         json.dumps({"error": str(exc)[:200]}, ensure_ascii=False),
                         "application/json",
                     )
+                transcript = ""
+                if "\nTranscription:\n" in description:
+                    transcript = description.split("\nTranscription:\n", 1)[1]
+                    transcript = transcript.split("\n\nThe owner's message with it:")[0].strip()
                 return self._text(
                     200,
                     json.dumps(
-                        {"path": str(saved), "name": saved.name, "description": description},
+                        {
+                            "path": str(saved),
+                            "name": saved.name,
+                            "description": description,
+                            "transcript": transcript,
+                        },
                         ensure_ascii=False,
                     ),
                     "application/json",
@@ -534,10 +603,11 @@ def start_web_chat(
     token: str = "",
     agent_name: str = "Sanad",
     attach=None,
+    entry_token: str = "",
 ) -> ThreadingHTTPServer:
     """Serve the chat page, the manifest and /api/message on `port`."""
     server = ThreadingHTTPServer(
-        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach)
+        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach, entry_token)
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

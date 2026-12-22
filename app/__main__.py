@@ -181,6 +181,7 @@ def _stay_up(settings: Settings, status: str, sessions=None, attach=None) -> int
             settings.web_chat_token,
             AGENT_NAME,
             attach=attach,
+            entry_token=settings.entry_token,
         )
         print(f"web chat on :{settings.port} ({status})", flush=True)
     if settings.self_ping_url:
@@ -249,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             start_web_chat(
                 settings.port, sessions.respond, "telegram listening",
                 settings.web_chat_token, AGENT_NAME, attach=web_attachments,
+                entry_token=settings.entry_token,
             )
             print(f"web chat on :{settings.port}", flush=True)
         if settings.self_ping_url:

@@ -50,7 +50,8 @@ class WebChatTest(unittest.TestCase):
             return e.code, json.loads(e.read().decode() or "{}")
 
     def test_chat_page_is_arabic_rtl_and_has_the_manifest(self):
-        status, body, headers = self.get("/chat")
+        # The page itself needs the door key now; the plain URL gets the private note.
+        status, body, headers = self.get("/chat", headers={"Cookie": f"sanad_key={TOKEN}"})
         self.assertEqual(status, 200)
         self.assertIn('dir="rtl"', body)
         self.assertIn("manifest.webmanifest", body)
@@ -70,7 +71,7 @@ class WebChatTest(unittest.TestCase):
             self.assertEqual(e.headers.get("Location"), "/chat")
 
     def test_app_is_an_alias(self):
-        status, body, _ = self.get("/app")
+        status, body, _ = self.get("/app", headers={"Cookie": f"sanad_key={TOKEN}"})
         self.assertEqual(status, 200)
         self.assertIn('dir="rtl"', body)
 
@@ -146,6 +147,78 @@ class RateLimitTest(unittest.TestCase):
         self.assertFalse(key_matches("abc", "abd"))
         self.assertFalse(key_matches("", ""))
         self.assertFalse(key_matches("abc", ""))
+
+
+
+
+ENTRY = "e" * 32
+
+
+class EntryLinkTest(unittest.TestCase):
+    """The personal link: one tap sets the cookie, and nothing else does."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = start_web_chat(
+            0, lambda k, t: "ok", "testing", TOKEN, "Sanad", entry_token=ENTRY
+        )
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def get(self, path, cookie=""):
+        headers = {"Cookie": cookie} if cookie else {}
+        req = urllib.request.Request(self.base + path, headers=headers)
+        opener = urllib.request.build_opener(urllib.request.HTTPRedirectHandler())
+        try:
+            with opener.open(req, timeout=10) as r:
+                return r.status, r.read().decode(), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(), dict(e.headers)
+
+    def test_the_link_sets_the_cookie_and_redirects_to_chat(self):
+        req = urllib.request.Request(self.base + "/u/" + ENTRY)
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            opener.open(req, timeout=10)
+            status, headers = 200, {}
+        except urllib.error.HTTPError as e:
+            status, headers = e.code, dict(e.headers)
+        self.assertEqual(status, 302)
+        self.assertEqual(headers.get("Location"), "/chat")
+        cookie = headers.get("Set-Cookie", "")
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn(TOKEN, cookie)
+
+    def test_a_wrong_link_is_404(self):
+        status, _, _ = self.get("/u/" + "x" * 32)
+        self.assertEqual(status, 404)
+
+    def test_the_plain_url_says_it_is_private_instead_of_showing_the_key_error(self):
+        status, body, _ = self.get("/chat")
+        self.assertEqual(status, 200)
+        self.assertIn("خاص", body)
+        self.assertNotIn("\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0645\u0634 \u0645\u0638\u0628\u0648\u0637", body)
+        self.assertNotIn('id="t"', body, "no chat box that cannot work")
+
+    def test_with_the_cookie_the_real_page_loads(self):
+        status, body, _ = self.get("/chat", cookie=f"sanad_key={TOKEN}")
+        self.assertEqual(status, 200)
+        self.assertIn('id="t"', body)
+        self.assertIn("\U0001F4CE", body)
+
+    def test_the_page_shows_a_transcript_as_his_own_message(self):
+        status, body, _ = self.get("/chat", cookie=f"sanad_key={TOKEN}")
+        self.assertIn("isVoice", body)
+        self.assertIn("data.transcript", body)
 
 
 if __name__ == "__main__":
