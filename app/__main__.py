@@ -291,7 +291,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if settings.port:
         # Host mode, no Telegram token yet: stay up and say so on /.
-        return _stay_up(settings, "waiting for Telegram credentials", sessions)
+        return _stay_up(
+            settings, "waiting for Telegram credentials", sessions, web_attachments
+        )
 
     return run_cli(sessions, agent, settings, name=AGENT_NAME)
 

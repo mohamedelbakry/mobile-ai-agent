@@ -93,5 +93,35 @@ class UploadTest(unittest.TestCase):
         self.assertIn("empty", json.dumps(data))
 
 
+class HostWiringTest(unittest.TestCase):
+    """The path this deployment runs: no Telegram token, web chat only."""
+
+    def test_the_no_telegram_host_path_passes_attachments(self):
+        import os
+        from unittest import mock
+
+        from app import __main__ as entry
+
+        captured = {}
+
+        def fake_start(port, respond, status="", token="", name="Sanad", attach=None):
+            captured["attach"] = attach
+            raise SystemExit(0)
+
+        env = {
+            "PORT": "10000",
+            "WEB_CHAT_TOKEN": "x",
+            "MODEL_PROVIDER": "groq",
+            "MODEL_API_KEY": "k",
+            "DATA_DIR": tempfile.mkdtemp(),
+        }
+        with mock.patch.object(entry, "start_web_chat", fake_start), mock.patch.object(
+            entry, "load_env_file", lambda *a, **k: None
+        ), mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(SystemExit):
+                entry.main([])
+        self.assertIsNotNone(captured.get("attach"), "uploads must be wired on the host path")
+
+
 if __name__ == "__main__":
     unittest.main()
