@@ -172,6 +172,23 @@ class Gmail:
         return re.sub(r"[ \t]+", " ", text).strip()
 
 
+def probe(client_id: str, client_secret: str, refresh_token: str) -> str:
+    """One log line proving the credentials work, with no message content.
+
+    Run at startup on a host: if the refresh token or the client is wrong the
+    owner sees it in the log instead of finding out from a failed search later.
+    """
+    gmail = Gmail(client_id, client_secret, refresh_token)
+    try:
+        data = gmail._get("/messages", {"q": "in:inbox", "maxResults": 1})
+    except GmailError as exc:
+        return f"failed: {exc}"
+    estimate = data.get("resultSizeEstimate")
+    if estimate is None:
+        estimate = len(data.get("messages") or [])
+    return f"ok (inbox has about {estimate} messages)"
+
+
 def add_gmail_tools(
     tools,
     client_id: str,

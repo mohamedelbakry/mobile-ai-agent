@@ -16,7 +16,7 @@ from .attachments import Attachments
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
 from .github_tool import add_github_tools
-from .gmail_tool import add_gmail_tools
+from .gmail_tool import add_gmail_tools, probe as gmail_probe
 from .health import start_health_server, start_self_ping
 from .memory import Memory, add_memory_tools
 from .schedules import ScheduleStore, Scheduler, add_schedule_tools
@@ -173,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
     load_env_file()
     settings = Settings.from_env()
     agent = build(settings)
+
+    if settings.gmail_ready():
+        print(f"gmail check : {gmail_probe(settings.gmail_client_id, settings.gmail_client_secret, settings.gmail_refresh_token)}", flush=True)
+    else:
+        print("gmail check : not configured (GMAIL_CLIENT_ID/SECRET/REFRESH_TOKEN unset)", flush=True)
 
     if "--tools" in argv:
         print("\n".join(agent.tools.names()))
