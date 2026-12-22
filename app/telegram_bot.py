@@ -49,6 +49,7 @@ class TelegramBot:
         allowed_user_ids: frozenset[int] | None = None,
         api_base: str = "https://api.telegram.org",
         poll_timeout: int = 30,
+        attachments: object | None = None,
     ) -> None:
         if not owner_id:
             raise ValueError(
@@ -60,6 +61,7 @@ class TelegramBot:
         self.allowed_user_ids = {self.owner_id} | {int(i) for i in (allowed_user_ids or ())}
         self.api_base = api_base.rstrip("/")
         self.poll_timeout = poll_timeout
+        self.attachments = attachments
         self._queue: queue.Queue = queue.Queue()
 
     # ------------------------------------------------------------------ owner
@@ -112,6 +114,16 @@ class TelegramBot:
 
         text = (message.get("text") or "").strip()
         if not text:
+            prompt = ""
+            if self.attachments is not None:
+                try:
+                    prompt = self.attachments.handle(message)  # type: ignore[attr-defined]
+                except Exception:  # a bad file must not break the bot
+                    prompt = ""
+            if prompt:
+                self._typing(chat_id)
+                self.send_message(chat_id, self.respond(chat_id, prompt))
+                return
             self.send_message(chat_id, "I can only read text messages for now.")
             return
 

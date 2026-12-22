@@ -12,6 +12,7 @@ import sys
 import time
 
 from .agent import Agent
+from .attachments import Attachments
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
 from .github_tool import add_github_tools
@@ -200,11 +201,19 @@ def main(argv: list[str] | None = None) -> int:
             settings,
             notify=lambda text: send_telegram(settings.telegram_token, settings.owner_id, text),
         )
+        attachments = Attachments(
+            token=settings.telegram_token,
+            directory=settings.workspace_dir / "attachments",
+            api_base="https://api.telegram.org",
+            model_api_key=settings.api_key,
+            model_base_url=settings.base_url,
+        )
         bot = TelegramBot(
             token=settings.telegram_token,
             respond=sessions.respond,
             owner_id=settings.owner_id,
             allowed_user_ids=settings.allowed_user_ids,
+            attachments=attachments,
         )
         print(
             f"{AGENT_NAME} is listening on Telegram for owner {settings.owner_id} "
