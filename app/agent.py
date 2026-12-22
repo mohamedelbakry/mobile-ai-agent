@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Callable
 
 from .llm import LLM, LLMError
@@ -73,10 +74,16 @@ class Agent:
         workspace: str = ".",
         on_event: Callable[[str, dict], None] | None = None,
         memory: object | None = None,
+        turn_budget_seconds: int = 150,
     ) -> None:
         self.llm = llm
         self.tools = tools
         self.max_steps = max(1, max_steps)
+        # A turn is one answer to one message. Past this, stop and say so: a
+        # message that never comes back is worse than a short honest one, and one
+        # slow turn must not hold the queue for the next message.
+        self.turn_budget_seconds = max(20, int(turn_budget_seconds))
+        self.last_stop_reason = ""
         self.history_limit = max(4, history_limit)
         self.name = name
         self.on_event = on_event
@@ -119,7 +126,19 @@ class Agent:
 
     # ------------------------------------------------------------------ internals
     def _loop(self, messages: list[dict]) -> str:
+        started = time.monotonic()
+        self.last_stop_reason = ""
         for step in range(self.max_steps):
+            if time.monotonic() - started > self.turn_budget_seconds:
+                self.last_stop_reason = "budget"
+                return (
+                    "\u23f1\ufe0f \u0627\u0644\u0634\u063a\u0644 \u062f\u0647 "
+                    "\u0637\u0627\u0644 \u0623\u0643\u062a\u0631 \u0645\u0646 "
+                    f"{self.turn_budget_seconds} \u062b\u0627\u0646\u064a\u0629\u060c "
+                    "\u0641\u0648\u0642\u0641\u062a \u0647\u0646\u0627. "
+                    "\u062c\u0631\u0651\u0628 \u062a\u0642\u0633\u064a\u0645\u0647 "
+                    "\u0644\u062e\u0637\u0648\u0627\u062a \u0623\u0635\u063a\u0631."
+                )
             try:
                 schemas = self.tools.schemas() if getattr(self.llm, "native_tools", True) else None
                 message = self.llm.complete(messages, schemas)

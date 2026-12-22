@@ -344,6 +344,10 @@ PAGE = """<!DOCTYPE html>
               return resolve();
             }
             waited += 1500;
+            if (waited >= 20000 && bubble.className.indexOf('err') < 0) {
+              bubble.textContent = '\u0644\u0633\u0647 \u0634\u063a\u0627\u0644... (' +
+                Math.round(waited / 1000) + ' \u062b\u0627\u0646\u064a\u0629)';
+            }
             if (waited > 600000) {
               bubble.className = 'msg err';
               bubble.textContent = '\u0627\u0644\u0631\u062f \u0628\u064a\u0623\u062e\u062f \u0648\u0642\u062a \u0637\u0648\u064a\u0644';
@@ -421,9 +425,13 @@ class Jobs:
     instance is how the process gets killed.
     """
 
-    def __init__(self, respond, keep: int = 200) -> None:
+    def __init__(self, respond, keep: int = 200, timeout: int = 200) -> None:
         self.respond = respond
         self.keep = max(10, int(keep))
+        # Backstop: the agent stops itself at its own turn budget, and this is the
+        # outer wall so one stuck turn cannot hold the queue forever.
+        self.timeout = max(1, int(timeout))
+        self.stuck = 0
         self._jobs = {}
         self._order = deque()
         self._lock = threading.Lock()
@@ -446,14 +454,46 @@ class Jobs:
             job = self._jobs.get(job_id)
             return dict(job) if job else None
 
+    def _work(self, message: str) -> dict:
+        box: dict = {}
+
+        def call() -> None:
+            try:
+                box["reply"] = self.respond("web", message)
+            except Exception as exc:  # noqa: BLE001 - the job must always end
+                box["error"] = type(exc).__name__
+
+        worker = threading.Thread(target=call, daemon=True)
+        worker.start()
+        worker.join(self.timeout)
+        if worker.is_alive():
+            # It is still running and cannot be killed. Answer the owner instead of
+            # leaving the bubble spinning, and let the next message through.
+            self.stuck += 1
+            print(
+                f"job timed out after {self.timeout}s; {self.stuck} stuck so far",
+                flush=True,
+            )
+            return {
+                "status": "done",
+                "reply": (
+                    "\u23f1\ufe0f \u0627\u0644\u0631\u062f \u0627\u062a\u0623\u062e\u0631 "
+                    "\u0623\u0643\u062a\u0631 \u0645\u0646 \u0627\u0644\u0645\u0639\u062a\u0627\u062f\u060c "
+                    "\u0648\u0642\u0641\u062a \u0627\u0644\u0634\u063a\u0644 \u0639\u0634\u0627\u0646 "
+                    "\u0645\u0634 \u064a\u0639\u0637\u0644 \u0628\u0627\u0642\u064a \u0631\u0633\u0627\u064a\u0644\u0643. "
+                    "\u062c\u0631\u0651\u0628 \u062a\u0628\u0639\u062a\u0647 \u062a\u0627\u0646\u064a "
+                    "\u0623\u0648 \u062c\u0632\u0626\u0647 \u0644\u062e\u0637\u0648\u0627\u062a \u0623\u0635\u063a\u0631."
+                ),
+                "error": "",
+            }
+        if "error" in box:
+            return {"status": "error", "reply": "", "error": box["error"]}
+        return {"status": "done", "reply": box.get("reply") or "", "error": ""}
+
     def _run(self) -> None:
         while True:
             job_id, message = self._queue.get()
-            try:
-                reply = self.respond("web", message)
-                result = {"status": "done", "reply": reply or "", "error": ""}
-            except Exception as exc:
-                result = {"status": "error", "reply": "", "error": type(exc).__name__}
+            result = self._work(message)
             with self._lock:
                 if job_id in self._jobs:
                     self._jobs[job_id] = result
