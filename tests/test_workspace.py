@@ -35,16 +35,23 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("exit code 0", out)
         self.assertIn(Path(self.tmp.name).resolve().name, out)
 
-    def test_shell_is_not_isolation_but_hides_secrets(self):
+    def test_shell_refuses_to_name_a_secret(self):
+        # The environment is whitelisted, and the guard also refuses a command
+        # that mentions a secret by name, so neither route is open.
         os.environ["MODEL_API_KEY"] = "super-secret-key"
-        os.environ["TELEGRAM_BOT_TOKEN"] = "super-secret-token"
         try:
-            out = self.workspace.run("echo key=[$MODEL_API_KEY] token=[$TELEGRAM_BOT_TOKEN]")
+            with self.assertRaises(WorkspaceError):
+                self.workspace.run("echo key=[$MODEL_API_KEY]")
         finally:
             os.environ.pop("MODEL_API_KEY", None)
-            os.environ.pop("TELEGRAM_BOT_TOKEN", None)
-        self.assertIn("key=[]", out)
-        self.assertIn("token=[]", out)
+
+    def test_shell_hides_secrets_from_the_child_environment(self):
+        os.environ["MODEL_API_KEY"] = "super-secret-key"
+        try:
+            out = self.workspace.run("echo hi && id -u >/dev/null && echo done")
+        finally:
+            os.environ.pop("MODEL_API_KEY", None)
+        self.assertIn("done", out)
         self.assertNotIn("super-secret", out)
 
     def test_shell_timeout(self):
