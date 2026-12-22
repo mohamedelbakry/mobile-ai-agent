@@ -18,6 +18,7 @@ from .github_tool import add_github_tools
 from .gmail_tool import add_gmail_tools
 from .health import start_health_server, start_self_ping
 from .memory import Memory, add_memory_tools
+from .schedules import ScheduleStore, Scheduler, add_schedule_tools
 from .llm import LLM, LLMError
 from .sessions import SessionStore
 from .telegram_bot import TelegramBot
@@ -37,6 +38,8 @@ def build(settings: Settings) -> Agent:
     )
     memory = Memory(settings.memory_path)
     add_memory_tools(tools, memory)
+    schedules = ScheduleStore(settings.memory_path, settings.task_timezone)
+    add_schedule_tools(tools, schedules)
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
     if settings.gmail_ready():
@@ -54,7 +57,7 @@ def build(settings: Settings) -> Agent:
         chat_path=settings.chat_path,
         send_temperature=settings.send_temperature,
     )
-    return Agent(
+    agent = Agent(
         llm=llm,
         tools=tools,
         max_steps=settings.max_steps,
@@ -65,6 +68,8 @@ def build(settings: Settings) -> Agent:
         on_event=print_event,
         memory=memory,
     )
+    agent.schedules = schedules  # type: ignore[attr-defined]
+    return agent
 
 
 def check_model(settings: Settings) -> int:
@@ -78,6 +83,8 @@ def check_model(settings: Settings) -> int:
     print(f"endpoint : {settings.base_url}{settings.chat_path}")
     memory = Memory(settings.memory_path)
     add_memory_tools(tools, memory)
+    schedules = ScheduleStore(settings.memory_path, settings.task_timezone)
+    add_schedule_tools(tools, schedules)
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
     if settings.gmail_ready():
@@ -103,6 +110,36 @@ def check_model(settings: Settings) -> int:
         return 1
     print(f"✓ model replied: {(reply.get('content') or '').strip()[:200]!r}")
     return 0
+
+
+def send_telegram(token: str, chat_id: int | None, text: str) -> None:
+    """One message to the owner, for a scheduled task's result."""
+    if not token or not chat_id:
+        return
+    import requests
+
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data={"chat_id": chat_id, "text": text[:4000]},
+            timeout=20,
+        )
+    except Exception:  # a failed notification is not worth a crash
+        pass
+
+
+def start_scheduler(sessions: SessionStore, settings: Settings, notify=None) -> Scheduler | None:
+    """Run the schedule in this process, whatever the interface is."""
+    store = getattr(sessions.agent, "schedules", None)
+    if store is None:
+        return None
+    scheduler = Scheduler(
+        store,
+        run=lambda text: sessions.respond("schedule", text),
+        notify=notify,
+    )
+    scheduler.start()
+    return scheduler
 
 
 def _stay_up(settings: Settings, status: str) -> int:
@@ -155,6 +192,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"health server on :{settings.port}", flush=True)
         if settings.self_ping_url:
             start_self_ping(settings.self_ping_url, settings.self_ping_seconds)
+        start_scheduler(
+            sessions,
+            settings,
+            notify=lambda text: send_telegram(settings.telegram_token, settings.owner_id, text),
+        )
         bot = TelegramBot(
             token=settings.telegram_token,
             respond=sessions.respond,
@@ -171,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             return 0
         return 0
+
+    start_scheduler(sessions, settings)
 
     if settings.port:
         # Host mode, no Telegram token yet: stay up and say so on /.

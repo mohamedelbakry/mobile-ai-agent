@@ -123,6 +123,7 @@ class Settings:
     gmail_client_secret: str = ""
     gmail_refresh_token: str = ""
     memory_path: Path = Path("./data/memory.db")
+    task_timezone: str = "Africa/Cairo"
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
@@ -178,6 +179,7 @@ class Settings:
             gmail_client_secret=(env.get("GMAIL_CLIENT_SECRET") or "").strip(),
             gmail_refresh_token=(env.get("GMAIL_REFRESH_TOKEN") or "").strip(),
             memory_path=Path(env.get("MEMORY_PATH") or (data_dir / "memory.db")).expanduser(),
+            task_timezone=(env.get("TASK_TIMEZONE") or "Africa/Cairo").strip(),
         )
 
     def problems(self) -> list[str]:
