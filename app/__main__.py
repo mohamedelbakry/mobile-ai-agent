@@ -362,6 +362,7 @@ def main(argv: list[str] | None = None) -> int:
                 web_attachments,
                 web_devices,
                 web_uploads,
+                agent=agent,
             )
         if settings.port:
             start_web_chat(
@@ -417,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
             web_attachments,
             web_devices,
             web_uploads,
+            agent=agent,
         )
 
     return run_cli(sessions, agent, settings, name=AGENT_NAME)
