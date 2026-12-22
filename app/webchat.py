@@ -525,7 +525,7 @@ class Jobs:
                 self._worker.start()
 
 
-def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, devices=None, uploads=None):
+def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, devices=None, uploads=None, gmail=None):
     line = f"{agent_name} is up ({status})" if status else f"{agent_name} is running"
     limiter = RateLimiter()
     jobs = Jobs(respond)
@@ -617,6 +617,21 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                                   "application/json")
             if path == "/health":
                 return self._text(200, line + "\n")
+            if path == "/gmail/auth/callback":
+                # Google sends the person here with a code. Only the owner's own
+                # consent screen knows the state, so a stranger's code is refused.
+                if gmail is None or not gmail.ready:
+                    return self._text(503, "gmail is not configured on this service\n")
+                refused = query.get("error", [""])[0]
+                if refused:
+                    return self._text(400, f"google said no: {refused[:80]}\n")
+                if not gmail.accepts_state(query.get("state", [""])[0]):
+                    return self._text(400, "that link did not come from here\n")
+                try:
+                    gmail.handle(query.get("code", [""])[0])
+                except Exception as exc:  # noqa: BLE001 - report, never leak
+                    return self._text(400, f"gmail auth failed: {str(exc)[:200]}\n")
+                return self._text(200, "Sanad is connected to Gmail.\n")
             if path == "/privacy":
                 return self._text(200, PRIVACY)
             if path == "/manifest.webmanifest":
@@ -810,10 +825,11 @@ def start_web_chat(
     attach=None,
     devices=None,
     uploads=None,
+    gmail=None,
 ) -> ThreadingHTTPServer:
     """Serve the chat page, the manifest and /api/message on `port`."""
     server = ThreadingHTTPServer(
-        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach, devices, uploads)
+        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach, devices, uploads, gmail)
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

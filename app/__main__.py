@@ -37,6 +37,9 @@ from .sessions import SessionStore
 from .speech import add_speech_tool
 from .telegram_bot import TelegramBot
 from .tools import build_tools
+from .gmail_auth import SETTING_KEY as GMAIL_SETTING_KEY
+from .gmail_auth import GmailConsent, state_for
+from .settings_store import SettingsStore
 from .webchat import start_web_chat
 from .vision import DEFAULT_MODEL as VISION_MODEL
 from .vision import add_vision_tool
@@ -55,6 +58,11 @@ def build(settings: Settings) -> Agent:
     )
     db = open_db(settings.memory_path, settings.turso_url, settings.turso_token)
     memory = Memory(db)
+    settings_store = SettingsStore(db)
+    if not settings.gmail_refresh_token:
+        # A refresh token can only come from a consent screen while the service
+        # is already running, so it lives in the database, not the host env.
+        settings.gmail_refresh_token = settings_store.get(GMAIL_SETTING_KEY)
     add_memory_tools(tools, memory)
     schedules = ScheduleStore(db, settings.task_timezone)
     add_schedule_tools(tools, schedules)
@@ -106,6 +114,18 @@ def build(settings: Settings) -> Agent:
         on_event=print_event,
         memory=memory,
     )
+    consent_uri = (
+        settings.public_url.rstrip("/") + "/gmail/auth/callback"
+        if settings.public_url
+        else ""
+    )
+    agent.gmail_consent = GmailConsent(  # type: ignore[attr-defined]
+        settings.gmail_client_id,
+        settings.gmail_client_secret,
+        consent_uri,
+        settings_store,
+        state=state_for(settings.web_chat_token),
+    )
     agent.schedules = schedules  # type: ignore[attr-defined]
     agent.devices = DeviceStore(db)  # type: ignore[attr-defined]
     agent.uploads = uploads  # type: ignore[attr-defined]
@@ -129,6 +149,11 @@ def check_model(settings: Settings) -> int:
         print(f"vision   : {' -> '.join(readers)}")
     db = open_db(settings.memory_path, settings.turso_url, settings.turso_token)
     memory = Memory(db)
+    settings_store = SettingsStore(db)
+    if not settings.gmail_refresh_token:
+        # A refresh token can only come from a consent screen while the service
+        # is already running, so it lives in the database, not the host env.
+        settings.gmail_refresh_token = settings_store.get(GMAIL_SETTING_KEY)
     add_memory_tools(tools, memory)
     schedules = ScheduleStore(db, settings.task_timezone)
     add_schedule_tools(tools, schedules)
@@ -188,6 +213,7 @@ def _stay_up(
     attach=None,
     devices=None,
     uploads=None,
+    agent=None,
 ) -> int:
     """Keep a host container up when there is nothing to serve yet.
 
@@ -207,6 +233,7 @@ def _stay_up(
             attach=attach,
             devices=devices,
             uploads=uploads,
+            gmail=getattr(agent, "gmail_consent", None) if agent is not None else None,
         )
         print(f"web chat on :{settings.port} ({status})", flush=True)
     if settings.self_ping_url:
@@ -299,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     sessions = SessionStore(agent, max_sessions=50)
     # The chat page hands uploads to the same attachment path Telegram uses:
     # images go to vision, PDFs to text extraction, voice notes to Whisper.
+    web_gmail = getattr(agent, "gmail_consent", None)
     web_devices = getattr(agent, "devices", None)
     web_uploads = getattr(agent, "uploads", None)
     web_attachments = Attachments(
@@ -328,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
             start_web_chat(
                 settings.port, sessions.respond, "telegram listening",
                 settings.web_chat_token, AGENT_NAME, attach=web_attachments,
-                devices=web_devices, uploads=web_uploads,
+                devices=web_devices, uploads=web_uploads, gmail=web_gmail,
             )
             print(f"web chat on :{settings.port}", flush=True)
         if settings.self_ping_url:

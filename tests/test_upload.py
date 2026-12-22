@@ -113,6 +113,7 @@ class HostWiringTest(unittest.TestCase):
             attach=None,
             devices=None,
             uploads=None,
+            gmail=None,
         ):
             captured["attach"] = attach
             captured["devices"] = devices

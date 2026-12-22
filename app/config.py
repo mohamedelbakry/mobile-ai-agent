@@ -139,6 +139,8 @@ class Settings:
     gmail_refresh_token: str = ""
     browserless_api_key: str = ""
     web_chat_token: str = ""
+    # Where this service is reachable from outside, for OAuth redirects.
+    public_url: str = ""
     memory_path: Path = Path("./data/memory.db")
     task_timezone: str = "Africa/Cairo"
     turso_url: str = ""
@@ -210,6 +212,10 @@ class Settings:
             gmail_refresh_token=(env.get("GMAIL_REFRESH_TOKEN") or "").strip(),
             browserless_api_key=(env.get("BROWSERLESS_API_KEY") or "").strip(),
             web_chat_token=(env.get("WEB_CHAT_TOKEN") or "").strip(),
+            public_url=(
+                env.get("SANAD_PUBLIC_URL")
+                or (f"https://{env['RENDER_EXTERNAL_HOSTNAME']}" if env.get("RENDER_EXTERNAL_HOSTNAME") else "")
+            ).strip(),
             memory_path=Path(env.get("MEMORY_PATH") or (data_dir / "memory.db")).expanduser(),
             task_timezone=(env.get("TASK_TIMEZONE") or "Africa/Cairo").strip(),
             turso_url=(env.get("TURSO_DATABASE_URL") or "").strip(),
