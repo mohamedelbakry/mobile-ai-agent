@@ -267,6 +267,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"model chain : {chain or settings.provider + '/' + settings.model}", flush=True)
         readers = " -> ".join(c["name"] for c in vision_candidates(settings))
         print(f"vision chain: {readers or 'none'}", flush=True)
+        consent = getattr(agent, "gmail_consent", None)
+        if consent is None:
+            print("gmail link  : no consent object", flush=True)
+        else:
+            print(
+                "gmail link  : "
+                f"{'ready' if consent.ready else 'not ready'}, "
+                f"redirect={consent.redirect_uri or 'none'}, "
+                f"public_url={settings.public_url or 'none'}",
+                flush=True,
+            )
 
     if settings.gmail_ready():
         print(f"gmail check : {gmail_probe(settings.gmail_client_id, settings.gmail_client_secret, settings.gmail_refresh_token)}", flush=True)
