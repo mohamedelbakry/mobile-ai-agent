@@ -28,6 +28,7 @@ from .store import open_db
 from .llm import LLMError
 from .router import Router, add_second_opinion_tool, build_models, vision_candidates
 from .sessions import SessionStore
+from .speech import add_speech_tool
 from .telegram_bot import TelegramBot
 from .tools import build_tools
 from .webchat import start_web_chat
@@ -54,6 +55,7 @@ def build(settings: Settings) -> Agent:
     outbox = Outbox()
     add_file_tools(tools, workspace)
     add_delivery_tool(tools, workspace, outbox)
+    add_speech_tool(tools, workspace, outbox, settings)
     add_market_tools(tools, workspace)
     if settings.api_key:
         candidates = vision_candidates(settings)

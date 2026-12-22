@@ -110,6 +110,10 @@ class Settings:
     cohere_api_key: str = ""
     # Image reader. Gemini reads charts properly; Groq's vision model is the fallback.
     vision_model: str = ""
+    # Speech out: Gemini TTS first, Groq's Orpheus second.
+    tts_model: str = ""
+    tts_voice: str = ""
+    tts_groq_voice: str = ""
     native_tools: bool = True
     send_temperature: bool = True
     workspace_dir: Path = Path("./data/workspace")
@@ -176,6 +180,9 @@ class Settings:
             openrouter_api_key=(env.get("OPENROUTER_API_KEY") or "").strip(),
             cohere_api_key=(env.get("COHERE_API_KEY") or "").strip(),
             vision_model=(env.get("VISION_MODEL") or "").strip(),
+            tts_model=(env.get("TTS_MODEL") or "").strip(),
+            tts_voice=(env.get("TTS_VOICE") or "").strip(),
+            tts_groq_voice=(env.get("TTS_GROQ_VOICE") or "").strip(),
             native_tools=native_default,
             send_temperature=bool(preset.get("temperature", True)),
             chat_path=chat_path,

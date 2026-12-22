@@ -56,6 +56,11 @@ without it. A stranger who messages it gets their own numeric id back and nothin
   On a 429, a 503, a timeout or any provider error the request moves to the next
   provider instead of failing. Add `GEMINI_API_KEY`, `CEREBRAS_API_KEY`,
   `OPENROUTER_API_KEY` or `COHERE_API_KEY` and the chain widens with no code change.
+- **Speech out.** A `say` tool turns a reply into a real audio file and sends it
+  as a Telegram voice note (Gemini TTS first, Groq's Orpheus as the fallback; the
+  Arabic model is chosen for Arabic text). The file's duration is read back from
+  the file itself before anything claims success. Over the web chat there is no
+  file delivery yet, so the audio is written to the workspace and named in the reply.
 - **Images read by Gemini first** (it reads a chart's title, lines and colours
   correctly; the small Groq vision model does not), with Groq as the fallback.
   Free tiers are busy sometimes: `--check` prints the whole chain and the vision

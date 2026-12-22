@@ -314,6 +314,48 @@ class Outbox:
         return f"sent {target.name} to the chat"
 
 
+    def send_voice(self, path: str, caption: str = "") -> str:
+        """Send audio as a voice note, falling back to audio, then a document.
+
+        Telegram plays a voice note inline in the chat; that is the point of it.
+        """
+        with self._lock:
+            token, chat_id = self.token, self.chat_id
+        if not token or chat_id in (None, ""):
+            raise FileError(
+                "there is no chat to send to right now; the audio file is written "
+                "and the owner has to open it from the workspace"
+            )
+        target = Path(str(path or "").strip())
+        if not target.is_file():
+            raise FileError(f"no such file: {path}")
+        if target.stat().st_size == 0:
+            raise FileError(f"{target.name} is empty")
+        data = {"chat_id": str(chat_id)}
+        if caption:
+            data["caption"] = str(caption)[:1000]
+        tried = []
+        for method, field in (
+            ("sendVoice", "voice"),
+            ("sendAudio", "audio"),
+            ("sendDocument", "document"),
+        ):
+            try:
+                with target.open("rb") as handle:
+                    reply = requests.post(
+                        f"{self.api_base}/bot{token}/{method}",
+                        data=data,
+                        files={field: (target.name, handle)},
+                        timeout=self.timeout,
+                    )
+            except requests.RequestException as exc:
+                raise FileError(f"upload failed: {type(exc).__name__}") from exc
+            if reply.status_code < 400:
+                return f"sent {target.name} as {method}"
+            tried.append(f"{method} {reply.status_code}")
+        raise FileError("Telegram refused the audio (" + ", ".join(tried) + ")")
+
+
 def add_delivery_tool(tools, workspace, outbox: Outbox) -> None:
     """Register send_file, which delivers a workspace file to the owner."""
     from .tools import Tool, _obj
