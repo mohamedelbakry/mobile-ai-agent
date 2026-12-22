@@ -65,6 +65,7 @@ class LLM:
         if not self.native_tools:
             tools = None
         last_error = "no attempt made"
+        corrections = 0
         for attempt in range(self.retries):
             try:
                 resp = requests.post(
@@ -83,6 +84,26 @@ class LLM:
                 self._send_temperature = False
                 last_error = "retrying without temperature"
                 continue
+
+            if resp.status_code == 400 and "tool_use_failed" in (resp.text or ""):
+                # The model invented a tool name. Tell it the real list and retry
+                # instead of handing the owner a raw provider error.
+                if corrections < 2 and tools:
+                    corrections += 1
+                    names = ", ".join(
+                        (t.get("function") or {}).get("name", "") for t in tools
+                    )
+                    messages = list(messages) + [
+                        {
+                            "role": "system",
+                            "content": (
+                                "There is no tool called that. The only tools that exist "
+                                f"are: {names}. Call one of those now, with its real name."
+                            ),
+                        }
+                    ]
+                    last_error = "model tried an unknown tool; retrying with the valid list"
+                    continue
 
             if resp.status_code in RETRY_STATUS:
                 last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
