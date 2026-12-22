@@ -77,5 +77,91 @@ class BrowserToolTest(unittest.TestCase):
         self.assertEqual(_strip_tags("<p>one</p><p>two</p>").splitlines(), ["one", "two"])
 
 
+
+
+class LocalBrowserTest(unittest.TestCase):
+    """The browser on the machine, and the fallback when it is not there."""
+
+    def test_no_binary_means_the_remote_one_is_used(self):
+        import app.browser_tool as mod
+
+        calls = []
+
+        class FakeRemote:
+            def fetch(self, url, wait_for=""):
+                calls.append(url)
+                return "title: remote\nurl: x\n\nhello"
+
+        real = mod.find_chromium
+        mod.find_chromium = lambda: ""
+        try:
+            browser = mod.Browser("token")
+        finally:
+            mod.find_chromium = real
+        browser.local = mod.LocalChromium(binary="")
+        browser.local.binary = ""
+        browser.remote = FakeRemote()
+        out = browser.fetch("example.com")
+        self.assertIn("remote", out)
+        self.assertEqual(calls, ["example.com"])
+
+    def test_a_local_binary_is_preferred_and_parsed(self):
+        import app.browser_tool as mod
+
+        html = "<html><head><title>Local Page</title></head><body><p>hello there</p></body></html>"
+        local = mod.LocalChromium(binary="/usr/bin/fake-chrome")
+
+        class Done:
+            stdout = html
+            stderr = ""
+            returncode = 0
+
+        real_run = mod.subprocess.run
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return Done()
+
+        mod.subprocess.run = fake_run
+        try:
+            out = local.fetch("https://example.com")
+        finally:
+            mod.subprocess.run = real_run
+        self.assertIn("title: Local Page", out)
+        self.assertIn("hello there", out)
+        self.assertIn("--dump-dom", seen["command"])
+        self.assertIn("--virtual-time-budget=8000", seen["command"])
+
+    def test_a_broken_local_browser_falls_back_to_the_remote(self):
+        import app.browser_tool as mod
+
+        class BrokenLocal:
+            def available(self):
+                return True
+
+            def fetch(self, url, wait_for=""):
+                raise mod.BrowserError("local exploded")
+
+        class GoodRemote:
+            def fetch(self, url, wait_for=""):
+                return "title: remote\nurl: x\n\nfine"
+
+        browser = mod.Browser("token")
+        browser.local = BrokenLocal()
+        browser.remote = GoodRemote()
+        self.assertIn("remote", browser.fetch("example.com"))
+
+    def test_nothing_available_is_one_clear_error(self):
+        import app.browser_tool as mod
+
+        browser = mod.Browser("")
+        browser.local = mod.LocalChromium(binary="")
+        browser.local.binary = ""
+        with self.assertRaises(mod.BrowserError) as ctx:
+            browser.fetch("example.com")
+        self.assertIn("no browser is available", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

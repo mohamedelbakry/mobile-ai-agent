@@ -14,7 +14,7 @@ import time
 
 from .agent import Agent
 from .attachments import Attachments
-from .browser_tool import add_browser_tools
+from .browser_tool import add_browser_tools, find_chromium
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
 from .devices import DeviceStore
@@ -70,7 +70,8 @@ def build(settings: Settings) -> Agent:
         )
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
-    if settings.browserless_api_key:
+    if settings.browserless_api_key or find_chromium():
+        # Local Chromium first when the machine has one, Browserless as the fallback.
         add_browser_tools(tools, settings.browserless_api_key)
     if settings.gmail_ready():
         add_gmail_tools(
@@ -208,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "posture     : "
             f"shell={'on' if settings.enable_shell else 'off'}, "
-            f"browser={'browserless' if settings.browserless_api_key else ('on' if settings.enable_browser else 'off')}, "
+            f"browser={'local+remote' if (settings.browserless_api_key and find_chromium()) else ('local' if find_chromium() else ('browserless' if settings.browserless_api_key else ('on' if settings.enable_browser else 'off')))}, "
             f"memory={'turso' if settings.turso_url else 'local'}",
             flush=True,
         )
