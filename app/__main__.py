@@ -17,6 +17,7 @@ from .attachments import Attachments
 from .browser_tool import add_browser_tools, find_chromium
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
+from .db_tool import add_database_tools
 from .devices import DeviceStore
 from .files_tool import Outbox, add_delivery_tool, add_file_tools
 from .github_tool import add_github_tools
@@ -60,6 +61,7 @@ def build(settings: Settings) -> Agent:
     add_speech_tool(tools, workspace, outbox, settings)
     add_market_tools(tools, workspace)
     add_security_tools(tools, allowed_extra=(settings.scan_allowed_hosts or ""))
+    add_database_tools(tools, db)
     if settings.api_key:
         candidates = vision_candidates(settings)
         add_vision_tool(
