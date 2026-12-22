@@ -19,6 +19,7 @@ from .cli import print_event, run_cli
 from .config import Settings, load_env_file
 from .analysis import add_analysis_tools
 from .db_tool import add_database_tools
+from .decision import add_decision_tool
 from .devices import DeviceStore
 from .files_tool import Outbox, add_delivery_tool, add_file_tools
 from .github_tool import add_github_tools
@@ -64,6 +65,7 @@ def build(settings: Settings) -> Agent:
     add_security_tools(tools, allowed_extra=(settings.scan_allowed_hosts or ""))
     add_database_tools(tools, db)
     add_analysis_tools(tools, workspace)
+    add_decision_tool(tools)
     if settings.api_key:
         candidates = vision_candidates(settings)
         add_vision_tool(
