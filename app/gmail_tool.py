@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import time
+from email.message import EmailMessage
 
 import requests
 
@@ -87,6 +88,45 @@ class Gmail:
             raise GmailError("Gmail refused (403): missing scope or quota.")
         if reply.status_code >= 400:
             raise GmailError(f"Gmail returned {reply.status_code}")
+        return reply.json()
+
+
+    # ---------------------------------------------------------------- sending
+    def compose(self, to: str, subject: str, body: str) -> str:
+        """The exact message, for the owner to approve. Sends nothing."""
+        return f"Draft - not sent\nTo: {to}\nSubject: {subject}\n\n{body}"
+
+    def send(self, to: str, subject: str, body: str) -> str:
+        """Send one plain-text email as the owner. The caller owns the approval."""
+        recipient = str(to or "").strip()
+        if "@" not in recipient or recipient.startswith("@") or recipient.endswith("@"):
+            raise GmailError(f"that does not look like an email address: {to!r}")
+        if not str(subject or "").strip() and not str(body or "").strip():
+            raise GmailError("nothing to send: both subject and body are empty")
+        message = EmailMessage()
+        message["To"] = recipient
+        message["Subject"] = str(subject or "")
+        message.set_content(str(body or ""))
+        raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+        data = self._post("/messages/send", {"raw": raw})
+        return f"sent to {recipient} (message id {(data or {}).get('id') or 'unknown'})"
+
+    def _post(self, path: str, payload: dict) -> dict:
+        try:
+            reply = requests.post(
+                f"{self.api_base}{path}",
+                headers={"Authorization": f"Bearer {self.access_token()}"},
+                json=payload,
+                timeout=self.timeout,
+            )
+        except requests.RequestException as exc:
+            raise GmailError(f"network error: {type(exc).__name__}") from exc
+        if reply.status_code == 401:
+            raise GmailError("Gmail rejected the token (401). Re-authorise the account.")
+        if reply.status_code == 403:
+            raise GmailError("Gmail refused (403): the token may not carry the gmail.send scope.")
+        if reply.status_code >= 400:
+            raise GmailError(f"Gmail returned {reply.status_code}: {reply.text[:200]}")
         return reply.json()
 
     # ------------------------------------------------------------------ tools
@@ -214,6 +254,39 @@ def add_gmail_tools(
                 ["query"],
             ),
             lambda query, limit=5: mail.search(query, limit),
+        )
+    )
+    tools.add(
+        Tool(
+            "gmail_draft",
+            "Show the owner the exact email you would send, without sending it. Use "
+            "this first, every time, unless the owner's own message in this "
+            "conversation already told you to send it.",
+            _obj(
+                {
+                    "to": {"type": "string", "description": "One email address the owner named"},
+                    "subject": {"type": "string", "description": "Subject line"},
+                    "body": {"type": "string", "description": "Plain-text body"},
+                },
+                ["to", "subject", "body"],
+            ),
+            lambda to, subject, body: mail.compose(to, subject, body),
+        )
+    )
+    tools.add(
+        Tool(
+            "gmail_send",
+            "Send one plain-text email as the owner. Only call this when the owner's "
+            "own instruction says to send this message to this address.",
+            _obj(
+                {
+                    "to": {"type": "string", "description": "One email address the owner named"},
+                    "subject": {"type": "string", "description": "Subject line"},
+                    "body": {"type": "string", "description": "Plain-text body"},
+                },
+                ["to", "subject", "body"],
+            ),
+            lambda to, subject, body: mail.send(to, subject, body),
         )
     )
     tools.add(

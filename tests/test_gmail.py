@@ -107,10 +107,88 @@ class GmailToolTests(unittest.TestCase):
         self.tools.call("gmail_search", {"query": "b"})
         self.assertEqual(self.api.token_calls, 1, "should not refresh twice")
 
-    def test_no_sending_tool_is_registered(self):
-        self.assertFalse([n for n in self.tools.names() if "send" in n])
-        self.assertEqual(sorted(self.tools.names()), ["gmail_read", "gmail_search"])
+    def test_sending_needs_a_draft_first(self):
+        names = self.tools.names()
+        self.assertIn("gmail_draft", names)
+        self.assertIn("gmail_send", names)
+        draft = self.tools._tools["gmail_draft"]
+        self.assertIn("without sending it", draft.description)
+        self.assertEqual(
+            sorted(self.tools.names()),
+            ["gmail_draft", "gmail_read", "gmail_search", "gmail_send"],
+        )
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GmailSendTest(unittest.TestCase):
+    def setUp(self):
+        import app.gmail_tool as mod
+
+        self.mod = mod
+        self.mail = mod.Gmail("id", "secret", "refresh")
+        self.mail._token = "tok"
+        self.mail._expires_at = 10**12
+        self.sent = []
+
+        class FakeReply:
+            status_code = 200
+            text = ""
+
+            @staticmethod
+            def json():
+                return {"id": "msg-1"}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            self.sent.append({"url": url, "json": json})
+            return FakeReply()
+
+        self.real_post = mod.requests.post
+        mod.requests.post = fake_post
+
+    def tearDown(self):
+        self.mod.requests.post = self.real_post
+
+    def test_draft_sends_nothing(self):
+        out = self.mail.compose("a@b.com", "Hi", "Body")
+        self.assertIn("Draft - not sent", out)
+        self.assertIn("a@b.com", out)
+        self.assertEqual(self.sent, [])
+
+    def test_send_posts_a_raw_message(self):
+        import base64
+
+        out = self.mail.send("a@b.com", "Hi", "Body")
+        self.assertIn("sent to a@b.com", out)
+        call = self.sent[0]
+        self.assertTrue(call["url"].endswith("/messages/send"))
+        raw = base64.urlsafe_b64decode(call["json"]["raw"]).decode()
+        self.assertIn("To: a@b.com", raw)
+        self.assertIn("Subject: Hi", raw)
+        self.assertIn("Body", raw)
+
+    def test_bad_recipient_is_refused_before_any_request(self):
+        from app.gmail_tool import GmailError
+
+        for bad in ("", "nope", "@b.com", "a@"):
+            with self.assertRaises(GmailError):
+                self.mail.send(bad, "s", "b")
+        self.assertEqual(self.sent, [])
+
+    def test_empty_message_is_refused(self):
+        from app.gmail_tool import GmailError
+
+        with self.assertRaises(GmailError):
+            self.mail.send("a@b.com", "  ", "  ")
+        self.assertEqual(self.sent, [])
+
+
+class SystemPromptSendRuleTest(unittest.TestCase):
+    def test_prompt_says_draft_first(self):
+        from app.agent import SYSTEM_PROMPT
+
+        self.assertIn("gmail_draft", SYSTEM_PROMPT)
+        self.assertIn("Default to drafting", SYSTEM_PROMPT)
+        self.assertIn("only to an address the owner named", SYSTEM_PROMPT)
