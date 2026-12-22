@@ -128,7 +128,7 @@ class AttachmentTests(unittest.TestCase):
             prompt = handler.handle(
                 {"photo": [{"file_id": "p1"}], "caption": "what is this"}
             )
-            self.assertIn("cannot see images", prompt)
+            self.assertIn("look_at_image", prompt)
             self.assertIn("what is this", prompt)
         finally:
             self.api.stop()
