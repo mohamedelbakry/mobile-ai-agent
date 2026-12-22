@@ -525,7 +525,7 @@ class Jobs:
                 self._worker.start()
 
 
-def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, devices=None):
+def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, devices=None, uploads=None):
     line = f"{agent_name} is up ({status})" if status else f"{agent_name} is running"
     limiter = RateLimiter()
     jobs = Jobs(respond)
@@ -698,6 +698,13 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                 raw_name = unquote(self.headers.get("X-File-Name") or "upload")
                 try:
                     saved = attach.save_upload(body, raw_name)  # type: ignore[attr-defined]
+                    if uploads is not None:
+                        try:
+                            uploads.save(  # type: ignore[attr-defined]
+                                saved, raw_name, self.headers.get("Content-Type") or ""
+                            )
+                        except Exception as exc:  # a lost copy is not a lost upload
+                            print(f"could not keep a copy: {type(exc).__name__}", flush=True)
                     description = attach.describe(saved)  # type: ignore[attr-defined]
                 except Exception as exc:  # a bad file is a sentence, not a stack trace
                     return self._text(
@@ -802,10 +809,11 @@ def start_web_chat(
     agent_name: str = "Sanad",
     attach=None,
     devices=None,
+    uploads=None,
 ) -> ThreadingHTTPServer:
     """Serve the chat page, the manifest and /api/message on `port`."""
     server = ThreadingHTTPServer(
-        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach, devices)
+        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach, devices, uploads)
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

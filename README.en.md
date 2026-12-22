@@ -56,6 +56,10 @@ without it. A stranger who messages it gets their own numeric id back and nothin
   On a 429, a 503, a timeout or any provider error the request moves to the next
   provider instead of failing. Add `GEMINI_API_KEY`, `CEREBRAS_API_KEY`,
   `OPENROUTER_API_KEY` or `COHERE_API_KEY` and the chain widens with no code change.
+- **Uploads survive a restart.** The free host has no persistent disk, so every
+  upload is also kept in the hosted database (base64, 4 MB per file, last 40) and
+  put back on disk the moment a tool asks for it. Without that, a file he sends is
+  gone at the next deploy.
 - **A turn has a time budget.** One message gets 150 seconds of work; past that the
   agent stops itself and says so, and the chat queue has an outer wall so a stuck
   turn cannot leave the next message unanswered. The page shows "still working"

@@ -105,10 +105,18 @@ class HostWiringTest(unittest.TestCase):
         captured = {}
 
         def fake_start(
-            port, respond, status="", token="", name="Sanad", attach=None, devices=None
+            port,
+            respond,
+            status="",
+            token="",
+            name="Sanad",
+            attach=None,
+            devices=None,
+            uploads=None,
         ):
             captured["attach"] = attach
             captured["devices"] = devices
+            captured["uploads"] = uploads
             raise SystemExit(0)
 
         env = {
@@ -126,6 +134,9 @@ class HostWiringTest(unittest.TestCase):
         self.assertIsNotNone(captured.get("attach"), "uploads must be wired on the host path")
         self.assertIsNotNone(
             captured.get("devices"), "enrollment must reach the server on the host path"
+        )
+        self.assertIsNotNone(
+            captured.get("uploads"), "kept uploads must reach the server on the host path"
         )
 
 

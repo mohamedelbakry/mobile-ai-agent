@@ -20,6 +20,7 @@ from .config import Settings, load_env_file
 from .analysis import add_analysis_tools
 from .db_tool import add_database_tools
 from .decision import add_decision_tool
+from .uploads import UploadStore, add_upload_tools
 from .devices import DeviceStore
 from .files_tool import Outbox, add_delivery_tool, add_file_tools
 from .github_tool import add_github_tools
@@ -64,7 +65,11 @@ def build(settings: Settings) -> Agent:
     add_market_tools(tools, workspace)
     add_security_tools(tools, allowed_extra=(settings.scan_allowed_hosts or ""))
     add_database_tools(tools, db)
-    add_analysis_tools(tools, workspace)
+    uploads = UploadStore(db)
+    add_upload_tools(tools, uploads)
+    add_analysis_tools(
+        tools, workspace, restore=(lambda path: uploads.restore(path))
+    )
     add_decision_tool(tools)
     if settings.api_key:
         candidates = vision_candidates(settings)
@@ -103,6 +108,7 @@ def build(settings: Settings) -> Agent:
     )
     agent.schedules = schedules  # type: ignore[attr-defined]
     agent.devices = DeviceStore(db)  # type: ignore[attr-defined]
+    agent.uploads = uploads  # type: ignore[attr-defined]
     return agent
 
 
@@ -175,7 +181,14 @@ def start_scheduler(sessions: SessionStore, settings: Settings, notify=None) -> 
     return scheduler
 
 
-def _stay_up(settings: Settings, status: str, sessions=None, attach=None, devices=None) -> int:
+def _stay_up(
+    settings: Settings,
+    status: str,
+    sessions=None,
+    attach=None,
+    devices=None,
+    uploads=None,
+) -> int:
     """Keep a host container up when there is nothing to serve yet.
 
     Used when a host expects a long-running web service (PORT is set) but
@@ -193,6 +206,7 @@ def _stay_up(settings: Settings, status: str, sessions=None, attach=None, device
             AGENT_NAME,
             attach=attach,
             devices=devices,
+            uploads=uploads,
         )
         print(f"web chat on :{settings.port} ({status})", flush=True)
     if settings.self_ping_url:
@@ -286,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     # The chat page hands uploads to the same attachment path Telegram uses:
     # images go to vision, PDFs to text extraction, voice notes to Whisper.
     web_devices = getattr(agent, "devices", None)
+    web_uploads = getattr(agent, "uploads", None)
     web_attachments = Attachments(
         token=settings.telegram_token or "",
         directory=settings.workspace_dir / "attachments",
@@ -302,13 +317,18 @@ def main(argv: list[str] | None = None) -> int:
             if not settings.port:
                 return 2
             return _stay_up(
-                settings, "not serving: " + problems[0], sessions, web_attachments, web_devices
+                settings,
+                "not serving: " + problems[0],
+                sessions,
+                web_attachments,
+                web_devices,
+                web_uploads,
             )
         if settings.port:
             start_web_chat(
                 settings.port, sessions.respond, "telegram listening",
                 settings.web_chat_token, AGENT_NAME, attach=web_attachments,
-                devices=web_devices,
+                devices=web_devices, uploads=web_uploads,
             )
             print(f"web chat on :{settings.port}", flush=True)
         if settings.self_ping_url:
@@ -357,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
             sessions,
             web_attachments,
             web_devices,
+            web_uploads,
         )
 
     return run_cli(sessions, agent, settings, name=AGENT_NAME)

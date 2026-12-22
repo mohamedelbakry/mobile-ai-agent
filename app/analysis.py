@@ -141,7 +141,7 @@ def ask(connection: sqlite3.Connection, sql: str, limit: int = 50) -> str:
     return "\n".join(lines)
 
 
-def add_analysis_tools(tools, workspace) -> None:
+def add_analysis_tools(tools, workspace, restore=None) -> None:
     """Register analyse_file, which profiles a CSV and answers one query about it."""
     from .tools import Tool, _obj
 
@@ -159,6 +159,12 @@ def add_analysis_tools(tools, workspace) -> None:
             target = str(scratch)
         elif path:
             target = str(workspace.resolve(path))
+            if restore is not None and not Path(target).is_file():
+                # The container may have restarted since the upload: put it back.
+                try:
+                    restore(target)
+                except Exception:
+                    pass
         else:
             raise AnalysisError("give me a path to a CSV in the workspace, or its text")
         key = target
