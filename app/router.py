@@ -99,6 +99,39 @@ def is_simple(messages: list[dict]) -> bool:
     return len(last) <= SIMPLE_CHARS and total <= SIMPLE_TOTAL_CHARS
 
 
+def flatten(messages: list[dict]) -> list[dict]:
+    """Tool calls and results as plain text, for a provider that did not make them.
+
+    Gemini signs its own function calls and rejects a history where the call came
+    from somewhere else ("missing a thought_signature"). When the router falls
+    back mid-turn, the honest fix is to keep the facts and drop the signature
+    problem: the same history, written out as text.
+    """
+    out: list[dict] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "assistant" and message.get("tool_calls"):
+            names = ", ".join(
+                (call.get("function") or {}).get("name", "?")
+                for call in message["tool_calls"]
+            )
+            text = (message.get("content") or "").strip()
+            out.append(
+                {"role": "assistant", "content": (text + f"\n[called tools: {names}]").strip()}
+            )
+        elif role == "tool":
+            out.append(
+                {
+                    "role": "user",
+                    "content": f"tool result ({message.get('name') or 'tool'}): "
+                    f"{message.get('content') or ''}",
+                }
+            )
+        else:
+            out.append(message)
+    return out
+
+
 class Router:
     """Looks like an LLM to the agent loop; behind it, a chain of providers."""
 
@@ -133,6 +166,13 @@ class Router:
                 return model.llm().complete(messages, tools)
             except LLMError as exc:
                 errors.append(f"{model.label()}: {exc}")
+                if "thought_signature" in str(exc):
+                    # A provider that did not make these tool calls wants the same
+                    # history without them being function-call parts.
+                    try:
+                        return model.llm().complete(flatten(messages), tools)
+                    except LLMError as again:
+                        errors.append(f"{model.label()} (flattened): {again}")
                 continue
         raise LLMError("every free provider failed -> " + " | ".join(errors)[:700])
 
