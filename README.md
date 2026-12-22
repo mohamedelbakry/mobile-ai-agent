@@ -264,3 +264,19 @@ Dockerfile, docker-compose.yml, .github/workflows/tests.yml
 ## الترخيص
 
 MIT
+
+### The shell tool, and what it is not
+
+`ENABLE_SHELL=true` gives the agent a real `/bin/sh` on the host. Three things
+are true at once, and it is worth reading all of them:
+
+* Commands run in the workspace directory with a whitelisted environment
+  (`PATH`, `LANG`, `HOME`, ...), so `env` in a command shows no secrets.
+* A guard refuses commands that reach for the process environment - `/proc`,
+  `printenv`, `environ`, `ps eww` - or that name one of the agent's secret
+  variables. This raises the bar against a command written from an injected
+  instruction. **It is not a sandbox.** A determined command can still read the
+  host's environment, because the shell runs as the same user as the agent.
+* The only real boundary is the container and the fact that only the owner can
+  talk to the bot. Treat every key on the host as reachable by the agent, and
+  rotate them if you ever suspect one leaked.

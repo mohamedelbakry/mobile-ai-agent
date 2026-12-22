@@ -36,6 +36,57 @@ def _clip(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return f"{text[:half]}\n...[clipped {len(text) - limit} chars]...\n{text[-half:]}"
 
 
+# Names of the secrets the host keeps in its own environment. The guard below
+# refuses a command that mentions them or the places they can be read from.
+SECRET_ENV_NAMES = (
+    "MODEL_API_KEY",
+    "TELEGRAM_BOT_TOKEN",
+    "GITHUB_TOKEN",
+    "TURSO_AUTH_TOKEN",
+    "GMAIL_CLIENT_SECRET",
+    "GMAIL_REFRESH_TOKEN",
+    "BROWSERLESS_API_KEY",
+    "CLOUDFLARE_API_TOKEN",
+    "GROQ_API_KEY",
+)
+
+# A command is refused when it reaches for the process environment. This raises
+# the bar against a command written from an injected instruction; it is not a
+# sandbox, and the module docstring says so.
+REFUSE_FRAGMENTS = (
+    "/proc",
+    "printenv",
+    "environ",
+    "/dev/environ",
+    "ps eww",
+    "ps auxe",
+    "ps -e e",
+)
+
+
+def guard(command: str) -> None:
+    """Raise WorkspaceError for a command that looks like a secret hunt."""
+    text = str(command or "")
+    low = text.lower()
+    for fragment in REFUSE_FRAGMENTS:
+        if fragment in low:
+            raise WorkspaceError(
+                f"refused: {fragment!r} reaches for the process environment, "
+                "which holds the agent's own keys. Ask the owner instead."
+            )
+    for name in SECRET_ENV_NAMES:
+        if name.lower() in low:
+            raise WorkspaceError(
+                f"refused: the command mentions {name}, one of the agent's secrets."
+            )
+    # A bare `env`, `set`, or `export -p` prints the environment.
+    stripped = low.strip()
+    if stripped in {"env", "set", "export", "export -p", "declare -x"}:
+        raise WorkspaceError("refused: that command only prints the environment.")
+    if stripped.startswith("env |") or stripped.startswith("env\n"):
+        raise WorkspaceError("refused: that command only prints the environment.")
+
+
 class Workspace:
     def __init__(self, root: str | Path, shell_timeout: int = 60) -> None:
         self.root = Path(root).expanduser().resolve()
@@ -113,6 +164,7 @@ class Workspace:
         cmd = str(command or "").strip()
         if not cmd:
             raise WorkspaceError("empty command")
+        guard(cmd)
         limit = int(timeout or self.shell_timeout)
         try:
             proc = subprocess.run(
