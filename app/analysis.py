@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import re
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 
@@ -146,8 +147,20 @@ def add_analysis_tools(tools, workspace) -> None:
 
     cache: dict[str, tuple[sqlite3.Connection, str, int]] = {}
 
-    def analyse_file(path, sql=""):
-        target = str(workspace.resolve(path))
+    def analyse_file(path="", sql="", text=""):
+        """A file in the workspace, or CSV text that is already in the message.
+
+        Uploaded files do not survive a restart on a host with no persistent disk,
+        so the CSV text a message already carries must be enough on its own.
+        """
+        if text and not path:
+            scratch = Path(tempfile.mkdtemp(prefix="sanad-csv-")) / "inline.csv"
+            scratch.write_text(text, encoding="utf-8")
+            target = str(scratch)
+        elif path:
+            target = str(workspace.resolve(path))
+        else:
+            raise AnalysisError("give me a path to a CSV in the workspace, or its text")
         key = target
         if key not in cache:
             cache.clear()  # one file at a time: 512 MB is 512 MB
@@ -171,8 +184,12 @@ def add_analysis_tools(tools, workspace) -> None:
                         "type": "string",
                         "description": "Optional SELECT over the loaded table",
                     },
+                    "text": {
+                        "type": "string",
+                        "description": "CSV text itself, when there is no file on disk",
+                    },
                 },
-                ["path"],
+                [],
             ),
             analyse_file,
         )

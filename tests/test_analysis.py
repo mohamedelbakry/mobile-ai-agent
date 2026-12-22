@@ -56,6 +56,26 @@ class AnalysisTest(unittest.TestCase):
             load(big)
         self.assertIn(str(MAX_ROWS), str(ctx.exception))
 
+    def test_csv_text_alone_is_enough_when_there_is_no_file(self):
+        import tempfile as tf
+        from pathlib import Path as P
+
+        from app.analysis import add_analysis_tools
+        from app.tools import Tools
+        from app.workspace import Workspace
+
+        tmp = tf.TemporaryDirectory()
+        workspace = Workspace(P(tmp.name))
+        tools = Tools()
+        add_analysis_tools(tools, workspace)
+        out = tools.call(
+            "analyse_file",
+            {"text": "a,b\n1,2\n3,4\n", "sql": "SELECT sum(CAST(a AS INTEGER)) AS total FROM data"},
+        )
+        tmp.cleanup()
+        self.assertIn("2 rows", out)
+        self.assertIn("4", out)
+
     def test_a_non_csv_is_refused_plainly(self):
         other = Path(self.tmp.name) / "x.xlsx"
         other.write_bytes(b"PK\x03\x04")

@@ -145,6 +145,19 @@ class Agent:
             except LLMError as exc:
                 return f"⚠️ model error: {exc}"
 
+            if time.monotonic() - started > self.turn_budget_seconds:
+                # A slow model call can eat the whole budget on its own; stop here
+                # rather than starting another round of tools on top of it.
+                self.last_stop_reason = "budget"
+                return (
+                    "\u23f1\ufe0f \u0627\u0644\u0634\u063a\u0644 \u062f\u0647 "
+                    "\u0637\u0627\u0644 \u0623\u0643\u062a\u0631 \u0645\u0646 "
+                    f"{self.turn_budget_seconds} \u062b\u0627\u0646\u064a\u0629\u060c "
+                    "\u0641\u0648\u0642\u0641\u062a \u0647\u0646\u0627. "
+                    "\u062c\u0631\u0651\u0628 \u062a\u0642\u0633\u064a\u0645\u0647 "
+                    "\u0644\u062e\u0637\u0648\u0627\u062a \u0623\u0635\u063a\u0631."
+                )
+
             tool_calls = message.get("tool_calls") or []
             assistant_message: dict = {"role": "assistant", "content": message.get("content") or ""}
             if tool_calls:
