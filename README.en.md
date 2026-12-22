@@ -50,6 +50,16 @@ without it. A stranger who messages it gets their own numeric id back and nothin
 
 - **One protocol, any provider.** OpenAI-compatible `POST /chat/completions`, so Groq,
   Gemini, OpenRouter, Ollama or a local vLLM server are a config change.
+- **A chain, not a single model.** The strongest model that fits the task and the
+  fastest one when the turn is simple: a one-line question with no tool round yet
+  goes to the small fast model, a tool-heavy or long turn goes to the strong one.
+  On a 429, a 503, a timeout or any provider error the request moves to the next
+  provider instead of failing. Add `GEMINI_API_KEY`, `CEREBRAS_API_KEY`,
+  `OPENROUTER_API_KEY` or `COHERE_API_KEY` and the chain widens with no code change.
+- **Images read by Gemini first** (it reads a chart's title, lines and colours
+  correctly; the small Groq vision model does not), with Groq as the fallback.
+  Free tiers are busy sometimes: `--check` prints the whole chain and the vision
+  order, and the start-up log prints it too.
 - **Long polling, no webhook.** No public URL needed; runs behind NAT, on a phone in
   Termux, or in a free container. A small health endpoint is enabled when `PORT` is set.
 - **Fails visibly.** Tool errors go back to the model as text, the loop has a step cap,

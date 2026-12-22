@@ -25,7 +25,8 @@ from .market import add_market_tools
 from .memory import Memory, add_memory_tools
 from .schedules import ScheduleStore, Scheduler, add_schedule_tools
 from .store import open_db
-from .llm import LLM, LLMError
+from .llm import LLMError
+from .router import Router, add_second_opinion_tool, build_models, vision_candidates
 from .sessions import SessionStore
 from .telegram_bot import TelegramBot
 from .tools import build_tools
@@ -55,12 +56,14 @@ def build(settings: Settings) -> Agent:
     add_delivery_tool(tools, workspace, outbox)
     add_market_tools(tools, workspace)
     if settings.api_key:
+        candidates = vision_candidates(settings)
         add_vision_tool(
             tools,
             workspace,
             settings.api_key,
             settings.base_url,
-            os.environ.get("VISION_MODEL", VISION_MODEL),
+            settings.vision_model or VISION_MODEL,
+            candidates=candidates or None,
         )
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
@@ -73,14 +76,8 @@ def build(settings: Settings) -> Agent:
             settings.gmail_client_secret,
             settings.gmail_refresh_token,
         )
-    llm = LLM(
-        settings.base_url,
-        settings.model,
-        settings.api_key,
-        native_tools=settings.native_tools,
-        chat_path=settings.chat_path,
-        send_temperature=settings.send_temperature,
-    )
+    llm = Router(build_models(settings))
+    add_second_opinion_tool(tools, llm)
     agent = Agent(
         llm=llm,
         tools=tools,
@@ -105,6 +102,12 @@ def check_model(settings: Settings) -> int:
     print(f"provider : {settings.provider}")
     print(f"model    : {settings.model}")
     print(f"endpoint : {settings.base_url}{settings.chat_path}")
+    models = build_models(settings)
+    for model in models:
+        print(f"chain    : {model.tier:6s} {model.label()}")
+    readers = [c["name"] for c in vision_candidates(settings)]
+    if readers:
+        print(f"vision   : {' -> '.join(readers)}")
     db = open_db(settings.memory_path, settings.turso_url, settings.turso_token)
     memory = Memory(db)
     add_memory_tools(tools, memory)
@@ -119,15 +122,7 @@ def check_model(settings: Settings) -> int:
             settings.gmail_client_secret,
             settings.gmail_refresh_token,
         )
-    llm = LLM(
-        settings.base_url,
-        settings.model,
-        settings.api_key,
-        retries=2,
-        native_tools=settings.native_tools,
-        chat_path=settings.chat_path,
-        send_temperature=settings.send_temperature,
-    )
+    llm = Router(models)
     try:
         reply = llm.complete([{"role": "user", "content": "Reply with the single word: ready"}])
     except LLMError as exc:
@@ -212,6 +207,10 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         print(f"tools       : {', '.join(agent.tools.names())}", flush=True)
+        chain = " -> ".join(f"{m.tier}:{m.label()}" for m in getattr(agent.llm, "models", []))
+        print(f"model chain : {chain or settings.provider + '/' + settings.model}", flush=True)
+        readers = " -> ".join(c["name"] for c in vision_candidates(settings))
+        print(f"vision chain: {readers or 'none'}", flush=True)
 
     if settings.gmail_ready():
         print(f"gmail check : {gmail_probe(settings.gmail_client_id, settings.gmail_client_secret, settings.gmail_refresh_token)}", flush=True)

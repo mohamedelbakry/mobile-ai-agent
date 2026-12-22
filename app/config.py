@@ -101,6 +101,15 @@ class Settings:
     chat_path: str = DEFAULT_CHAT_PATH
     model: str = PROVIDER_PRESETS["groq"]["model"]
     api_key: str = ""
+    # The small, fast model for simple turns, when the provider has one.
+    fast_model: str = ""
+    # A second provider or two: the router falls back to these on 429/error.
+    gemini_api_key: str = ""
+    cerebras_api_key: str = ""
+    openrouter_api_key: str = ""
+    cohere_api_key: str = ""
+    # Image reader. Gemini reads charts properly; Groq's vision model is the fallback.
+    vision_model: str = ""
     native_tools: bool = True
     send_temperature: bool = True
     workspace_dir: Path = Path("./data/workspace")
@@ -142,6 +151,7 @@ class Settings:
         chat_path = (env.get("MODEL_CHAT_PATH") or preset.get("chat_path") or DEFAULT_CHAT_PATH).strip()
         model = (env.get("MODEL_NAME") or preset["model"]).strip()
         api_key = (env.get("MODEL_API_KEY") or "").strip()
+        fast_model = (env.get("MODEL_FAST_NAME") or preset.get("fast") or "").strip()
 
         data_dir = Path(env.get("DATA_DIR") or "./data").expanduser()
         workspace_dir = Path(env.get("WORKSPACE_DIR") or (data_dir / "workspace")).expanduser()
@@ -160,6 +170,12 @@ class Settings:
             base_url=base_url,
             model=model,
             api_key=api_key,
+            fast_model=fast_model,
+            gemini_api_key=(env.get("GEMINI_API_KEY") or "").strip(),
+            cerebras_api_key=(env.get("CEREBRAS_API_KEY") or "").strip(),
+            openrouter_api_key=(env.get("OPENROUTER_API_KEY") or "").strip(),
+            cohere_api_key=(env.get("COHERE_API_KEY") or "").strip(),
+            vision_model=(env.get("VISION_MODEL") or "").strip(),
             native_tools=native_default,
             send_temperature=bool(preset.get("temperature", True)),
             chat_path=chat_path,
