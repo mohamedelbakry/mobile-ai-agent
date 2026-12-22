@@ -110,7 +110,10 @@ class TursoDB:
 
     def __init__(self, url: str, token: str, timeout: int = TIMEOUT) -> None:
         self.url = (url or "").strip().rstrip("/")
-        if self.url and not self.url.startswith("http"):
+        # Turso hands out libsql://host; the HTTP pipeline is https://host.
+        if self.url.startswith("libsql://"):
+            self.url = "https://" + self.url[len("libsql://") :]
+        elif self.url and not self.url.startswith("http"):
             self.url = f"https://{self.url}"
         if self.url.endswith("/v2/pipeline"):
             self.endpoint = self.url

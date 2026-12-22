@@ -132,6 +132,13 @@ class OpenTests(unittest.TestCase):
         db = open_db(None, "https://example.turso.io", "token")
         self.assertIsInstance(db, TursoDB)
 
+    def test_libsql_url_becomes_the_https_endpoint(self):
+        db = TursoDB("libsql://agent-memory-me.aws-eu-west-1.turso.io", "t")
+        self.assertEqual(
+            db.endpoint,
+            "https://agent-memory-me.aws-eu-west-1.turso.io/v2/pipeline",
+        )
+
     def test_no_path_and_no_turso_is_an_error(self):
         with self.assertRaises(ValueError):
             open_db(None)
