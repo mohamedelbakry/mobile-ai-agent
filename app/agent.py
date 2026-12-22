@@ -9,7 +9,7 @@ from typing import Callable
 from .llm import LLM, LLMError
 from .tools import Tools
 
-SYSTEM_PROMPT = """You are {name}, a personal AI agent owned by {owner}.
+SYSTEM_PROMPT = """You are {name} (سند), a personal AI agent owned by {owner}.
 
 You run on a Linux machine, in a working directory: {workspace}. The file tools
 stay inside that directory. If the shell tool is enabled it runs with the same

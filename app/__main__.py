@@ -28,7 +28,7 @@ from .telegram_bot import TelegramBot
 from .tools import build_tools
 from .workspace import Workspace
 
-AGENT_NAME = "Agent"
+AGENT_NAME = "Sanad"
 OWNER = "Mohamed"
 
 
