@@ -611,7 +611,7 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
             if length < 0 or length > limit:
                 return self._text(413, json.dumps({"error": "too large"}), "application/json")
             body = self.rfile.read(length) if length else b""
-            if path not in ("/api/message", "/api/upload"):
+            if path not in ("/api/message", "/api/upload", "/api/approve"):
                 return self._text(404, "not found\n")
             query = parse_qs(parsed.query)
             given = self._given_key(query)
@@ -654,6 +654,29 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                         },
                         ensure_ascii=False,
                     ),
+                    "application/json",
+                )
+
+            if path == "/api/approve":
+                # The human step. Only the owner's master key can approve a code,
+                # and only for a code that is actually waiting. A free plan has no
+                # shell, so this is how the host is asked to let one device in;
+                # the CLI does the same thing on a machine with a shell.
+                if devices is None:
+                    return self._text(503, json.dumps({"error": "enrollment is off"}), "application/json")
+                if not key_matches(given, token):
+                    return self._text(401, json.dumps({"error": "unauthorized"}), "application/json")
+                if not body:
+                    return self._text(400, json.dumps({"error": "no code"}), "application/json")
+                try:
+                    payload = json.loads(body.decode("utf-8", "replace"))
+                    code = str(payload.get("code") or "")
+                except Exception:
+                    return self._text(400, json.dumps({"error": "bad json"}), "application/json")
+                result = devices.approve(code)
+                return self._text(
+                    200 if result.get("ok") else 400,
+                    json.dumps(result),
                     "application/json",
                 )
 

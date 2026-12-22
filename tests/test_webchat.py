@@ -230,6 +230,34 @@ class EnrollmentTest(unittest.TestCase):
         status, body, _ = self.get("/chat", cookie=f"sanad_key={token}")
         self.assertNotIn('id="t"', body, "a revoked device gets the way-in page again")
 
+    def test_the_master_key_can_approve_a_waiting_code(self):
+        started = json.loads(self.get("/api/enroll/new")[1])
+        body = json.dumps({"code": started["code"]}).encode()
+        req = urllib.request.Request(
+            f"{self.base}/api/approve?k={TOKEN}",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            self.assertEqual(r.status, 200)
+            self.assertTrue(json.loads(r.read().decode())["ok"])
+
+    def test_approving_needs_the_master_key_not_a_device(self):
+        started = json.loads(self.get("/api/enroll/new")[1])
+        body = json.dumps({"code": started["code"]}).encode()
+        req = urllib.request.Request(
+            f"{self.base}/api/approve?k=not-the-key",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+
     def test_a_bad_code_approves_nothing(self):
         result = self.devices.approve("000000")
         self.assertFalse(result["ok"])
