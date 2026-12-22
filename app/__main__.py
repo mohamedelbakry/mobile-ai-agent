@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 
@@ -29,6 +30,8 @@ from .sessions import SessionStore
 from .telegram_bot import TelegramBot
 from .tools import build_tools
 from .webchat import start_web_chat
+from .vision import DEFAULT_MODEL as VISION_MODEL
+from .vision import add_vision_tool
 from .workspace import Workspace
 
 AGENT_NAME = "Sanad"
@@ -51,6 +54,14 @@ def build(settings: Settings) -> Agent:
     add_file_tools(tools, workspace)
     add_delivery_tool(tools, workspace, outbox)
     add_market_tools(tools, workspace)
+    if settings.api_key:
+        add_vision_tool(
+            tools,
+            workspace,
+            settings.api_key,
+            settings.base_url,
+            os.environ.get("VISION_MODEL", VISION_MODEL),
+        )
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
     if settings.browserless_api_key:

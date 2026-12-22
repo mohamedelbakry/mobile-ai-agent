@@ -158,7 +158,7 @@ class Attachments:
                 body = "Transcription:\n" + self.transcribe(path)
             elif kind == "image" or suffix in (".jpg", ".jpeg", ".png", ".webp"):
                 body = (
-                    "It is an image and the current model cannot see images, so say so plainly "
+                    "It is an image. Call look_at_image with this path to see it, then answer "
                     "and ask what to do with it. The file is on disk if a tool can be pointed at it."
                 )
             else:
