@@ -25,6 +25,7 @@ from .health import start_health_server, start_self_ping
 from .market import add_market_tools
 from .memory import Memory, add_memory_tools
 from .schedules import ScheduleStore, Scheduler, add_schedule_tools
+from .security import add_security_tools
 from .store import open_db
 from .llm import LLMError
 from .router import Router, add_second_opinion_tool, build_models, vision_candidates
@@ -58,6 +59,7 @@ def build(settings: Settings) -> Agent:
     add_delivery_tool(tools, workspace, outbox)
     add_speech_tool(tools, workspace, outbox, settings)
     add_market_tools(tools, workspace)
+    add_security_tools(tools, allowed_extra=(settings.scan_allowed_hosts or ""))
     if settings.api_key:
         candidates = vision_candidates(settings)
         add_vision_tool(
