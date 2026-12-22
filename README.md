@@ -17,7 +17,7 @@
 - **ما اتعملش نداء حقيقي للموديل.** الكود اتختبر على موديل وهمي (mock)، مش على Groq ولا Gemini. أول ما تحط مفتاحك، `python -m app --check` بيقولك النتيجة.
 - **الـ Dockerfile عمره ما اتبنى ولا اتشغل.** مكتوب بس مش متجرب.
 - **بوت تيليجرام اتختبر على API وهمي**، مش على توكن حقيقي.
-- فيه **50 اختبار** ناجحين على Python 3.10 و 3.12 (على GitHub Actions)، وكلهم بيشتغلوا من غير إنترنت ولا مفاتيح.
+- فيه **54 اختبار** ناجحين على Python 3.10 و 3.12 (على GitHub Actions)، وكلهم بيشتغلوا من غير إنترنت ولا مفاتيح.
 
 يعني: الأساس سليم ومختبَر، واللي ناقص هو التشغيل الحقيقي بمفاتيحك. لو حصل خطأ في أول تشغيل، ده متوقع ومش مفاجأة.
 
@@ -118,22 +118,32 @@ python -m app
 
 `termux-wake-lock` عشان النظام ما يقتلوش، ووقّف تحسين البطارية لـ Termux. لو قفلت التطبيق بيتوقف.
 
-### ب) على سيرفر مجاني دائم (Hugging Face Spaces)
+### ب) على استضافة مجانية دائمة (Render)
 
-1. حساب مجاني على <https://huggingface.co>
-2. **New Space** → **Docker** → **Blank**
-3. ارفع ملفات المشروع
-4. **Settings → Variables and secrets**: `MODEL_API_KEY`، `TELEGRAM_BOT_TOKEN`، `TELEGRAM_OWNER_ID`
-5. ضيف في أول `README.md` بتاع الـ Space:
-   ```yaml
-   ---
-   title: Mobile AI Agent
-   sdk: docker
-   app_port: 7860
-   ---
+Hugging Face Spaces بقت محتاجة خطة مدفوعة (PRO) عشان تشغل Docker، فـ Render أنسب حاجة مجانية بلا كارت:
+
+1. حساب مجاني على <https://render.com>
+2. **New → Web Service → Public Git repository** والصق `https://github.com/mohamedelbakry/mobile-ai-agent`
+3. Instance type: **Free**، Language: **Docker**
+4. **Environment** — الحاجات دي بالظبط:
+
+   ```env
+   MODEL_PROVIDER=groq
+   MODEL_API_KEY=gsk_...
+   TELEGRAM_BOT_TOKEN=...
+   TELEGRAM_OWNER_ID=...
+   ENABLE_SHELL=false
+   ENABLE_BROWSER=false
+   DATA_DIR=/data
    ```
 
-المشروع فيه سيرفر صحة بيشتغل لما `PORT` موجود. الـ Spaces المجانية بتنام بعد خمول.
+5. Deploy، ولما يخلص افتح `https://<اسم-الخدمة>.onrender.com/` — لازم يرد `Agent is up`.
+
+الخدمة المجانية بتتوقف بعد 15 دقيقة من غير طلبات داخلة، والبوت بيعمل طلبات خارجة بس. عشان كده المشروع بيبعت ping لنفسه كل 10 دقايق (`SELF_PING_URL`، أو `RENDER_EXTERNAL_URL` اللي Render بيحطها لوحده). من غير الـ ping البوت بيموت بعد ربع ساعة.
+
+ولو `TELEGRAM_BOT_TOKEN` لسه مش متظبط، العملية بتفضل شغالة و`/` بيرد `waiting for Telegram credentials`: مش بتقع ومش بتعمل restart loop، والبوت مش بيشتغل لحد ما المالك يتظبط.
+
+الملفات على Render مؤقتة — أي ملف الأجنت بيكتبه بيضيع مع كل restart.
 
 ### ج) Docker على أي سيرفر
 
@@ -155,7 +165,7 @@ python -m app --cli
 ```bash
 python -m app --check     # اختبار المفتاح والموديل
 python -m app --tools     # الأدوات المفعّلة
-python -m unittest discover -s tests -t .   # 50 اختبار، من غير إنترنت ولا مفاتيح
+python -m unittest discover -s tests -t .   # 54 اختبار، من غير إنترنت ولا مفاتيح
 ```
 
 ---
@@ -215,10 +225,10 @@ app/
   agent.py         الحلقة: موديل ← أدوات ← موديل ← رد
   sessions.py      ذاكرة كل شات
   telegram_bot.py  بوت تيليجرام (long polling، ملكية مقفولة على المالك)
-  health.py        سيرفر صحة للمنصات اللي بتطلب بورت
+  health.py        سيرفر صحة + ping للنفس (للاستضافة المجانية)
   cli.py           واجهة الترمنال
   __main__.py      نقطة التشغيل
-tests/             50 اختبار (موديل وتيليجرام وموقع وهميين)
+tests/             54 اختبار (موديل وتيليجرام وموقع وهميين)
 scripts/smoke_test.py
 Dockerfile, docker-compose.yml, .github/workflows/tests.yml
 ```

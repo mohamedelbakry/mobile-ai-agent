@@ -14,7 +14,7 @@ Read this before trusting it with anything:
   against Groq or Gemini. `python -m app --check` is the first real check, with your key.
 - **The Dockerfile has never been built.** It is written, not exercised.
 - **The Telegram bot has only been tested against a mock Bot API**, never a real token.
-- 50 tests pass on Python 3.10 and 3.12 in CI, with no network and no keys.
+- 54 tests pass on Python 3.10 and 3.12 in CI, with no network and no keys.
 
 ## Tools
 
@@ -58,7 +58,7 @@ without it. A stranger who messages it gets their own numeric id back and nothin
   replying with a small JSON object.
 
 ```bash
-python -m unittest discover -s tests -t .   # 50 tests, no network, no key
+python -m unittest discover -s tests -t .   # 54 tests, no network, no key
 ```
 
 ## Run it
@@ -68,6 +68,21 @@ cp .env.example .env      # MODEL_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_ID
 pip install -r requirements.txt
 python -m app             # Telegram bot, or the terminal UI with --cli
 ```
+
+### On a free host (Render)
+
+Hugging Face Spaces now need a paid plan to run a Docker Space. Render's free web
+service does not: no card, 750 instance hours a month, deploy straight from this
+public repo as a Docker service, `Free` instance type.
+
+Environment: `MODEL_PROVIDER=groq`, `MODEL_API_KEY`, `TELEGRAM_BOT_TOKEN`,
+`TELEGRAM_OWNER_ID`, `ENABLE_SHELL=false`, `ENABLE_BROWSER=false`, `DATA_DIR=/data`.
+
+A free web service stops after 15 minutes with no inbound request, and a polling bot
+only makes outbound calls, so the app pings its own public URL every 10 minutes
+(`RENDER_EXTERNAL_URL` is read automatically). With no Telegram token yet it stays up
+and `/` answers `waiting for Telegram credentials`, so the host does not restart-loop
+it. Files are ephemeral on Render: anything the agent writes is lost on restart.
 
 Keep keys in your own `.env`, never paste them into a chat, and rotate any key that leaks.
 

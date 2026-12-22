@@ -9,11 +9,12 @@
 from __future__ import annotations
 
 import sys
+import time
 
 from .agent import Agent
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
-from .health import start_health_server
+from .health import start_health_server, start_self_ping
 from .llm import LLM, LLMError
 from .sessions import SessionStore
 from .telegram_bot import TelegramBot
@@ -78,6 +79,28 @@ def check_model(settings: Settings) -> int:
     return 0
 
 
+def _stay_up(settings: Settings, status: str) -> int:
+    """Keep a host container up when there is nothing to serve yet.
+
+    Used when a host expects a long-running web service (PORT is set) but
+    Telegram is not configured. The health endpoint says what is missing and
+    no bot is started, so the fail-closed rule still holds. Without this the
+    process would drop into the terminal interface, find no stdin, and exit,
+    leaving the host to restart it in a loop.
+    """
+    if settings.port:
+        start_health_server(settings.port, AGENT_NAME, status)
+        print(f"health server on :{settings.port} ({status})", flush=True)
+    if settings.self_ping_url:
+        start_self_ping(settings.self_ping_url, settings.self_ping_seconds)
+        print(f"self-ping every {settings.self_ping_seconds}s", flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     load_env_file()
@@ -98,10 +121,14 @@ def main(argv: list[str] | None = None) -> int:
             for problem in problems:
                 print(f"✗ {problem}")
             print("\nThe bot fails closed: it will not run without a known owner id.")
-            return 2
+            if not settings.port:
+                return 2
+            return _stay_up(settings, "not serving: " + problems[0])
         if settings.port:
-            start_health_server(settings.port, AGENT_NAME)
+            start_health_server(settings.port, AGENT_NAME, "telegram listening")
             print(f"health server on :{settings.port}", flush=True)
+        if settings.self_ping_url:
+            start_self_ping(settings.self_ping_url, settings.self_ping_seconds)
         bot = TelegramBot(
             token=settings.telegram_token,
             respond=sessions.respond,
@@ -118,6 +145,10 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             return 0
         return 0
+
+    if settings.port:
+        # Host mode, no Telegram token yet: stay up and say so on /.
+        return _stay_up(settings, "waiting for Telegram credentials")
 
     return run_cli(sessions, agent, settings, name=AGENT_NAME)
 

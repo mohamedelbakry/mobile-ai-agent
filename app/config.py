@@ -114,6 +114,9 @@ class Settings:
     enable_shell: bool = False
     enable_browser: bool = True
     port: int | None = None
+    # Free hosts stop an idle web service; a polling bot pings itself to stay up.
+    self_ping_url: str = ""
+    self_ping_seconds: int = 600
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
@@ -160,6 +163,10 @@ class Settings:
             enable_shell=_bool(env, "ENABLE_SHELL", False),
             enable_browser=_bool(env, "ENABLE_BROWSER", True),
             port=int(port_raw) if port_raw.isdigit() else None,
+            self_ping_url=(
+                env.get("SELF_PING_URL") or env.get("RENDER_EXTERNAL_URL") or ""
+            ).strip(),
+            self_ping_seconds=_int(env, "SELF_PING_SECONDS", 600),
         )
 
     def problems(self) -> list[str]:
