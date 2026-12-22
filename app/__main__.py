@@ -174,6 +174,18 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
     agent = build(settings)
 
+    if settings.port:
+        # Host start-up: say what this container can actually do, so the log is
+        # the proof and nobody has to guess.
+        print(
+            "posture     : "
+            f"shell={'on' if settings.enable_shell else 'off'}, "
+            f"browser={'on' if settings.enable_browser else 'off'}, "
+            f"memory={'turso' if settings.turso_url else 'local'}",
+            flush=True,
+        )
+        print(f"tools       : {', '.join(agent.tools.names())}", flush=True)
+
     if settings.gmail_ready():
         print(f"gmail check : {gmail_probe(settings.gmail_client_id, settings.gmail_client_secret, settings.gmail_refresh_token)}", flush=True)
     else:
