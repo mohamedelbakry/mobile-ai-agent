@@ -49,6 +49,7 @@ class Agent:
         owner: str = "its owner",
         workspace: str = ".",
         on_event: Callable[[str, dict], None] | None = None,
+        memory: object | None = None,
     ) -> None:
         self.llm = llm
         self.tools = tools
@@ -56,6 +57,7 @@ class Agent:
         self.history_limit = max(4, history_limit)
         self.name = name
         self.on_event = on_event
+        self.memory = memory
         self.system_prompt = SYSTEM_PROMPT.format(
             name=name,
             owner=owner,
@@ -68,13 +70,29 @@ class Agent:
         """Run one user turn. `history` is mutated so a chat can continue."""
         messages = history if history is not None else []
         if not messages or messages[0].get("role") != "system":
-            messages.insert(0, {"role": "system", "content": self.system_prompt})
+            messages.insert(0, {"role": "system", "content": self._system_for(text)})
         messages.append({"role": "user", "content": text})
 
         try:
             return self._loop(messages)
         finally:
             self._trim(messages)
+
+    def _system_for(self, text: str) -> str:
+        """The system prompt, plus the few remembered facts worth having now.
+
+        Memory goes in once per conversation, not on every turn, so a long chat
+        does not keep re-sending it.
+        """
+        if self.memory is None:
+            return self.system_prompt
+        try:
+            block = self.memory.context_for(text)  # type: ignore[attr-defined]
+        except Exception:  # a broken memory file must not stop the agent
+            return self.system_prompt
+        if not block:
+            return self.system_prompt
+        return f"{self.system_prompt}\n\n{block}"
 
     # ------------------------------------------------------------------ internals
     def _loop(self, messages: list[dict]) -> str:

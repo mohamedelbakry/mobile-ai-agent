@@ -117,6 +117,12 @@ class Settings:
     # Free hosts stop an idle web service; a polling bot pings itself to stay up.
     self_ping_url: str = ""
     self_ping_seconds: int = 600
+    # Optional account access. Each block is off unless its credentials exist.
+    github_token: str = ""
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
+    memory_path: Path = Path("./data/memory.db")
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
@@ -167,6 +173,11 @@ class Settings:
                 env.get("SELF_PING_URL") or env.get("RENDER_EXTERNAL_URL") or ""
             ).strip(),
             self_ping_seconds=_int(env, "SELF_PING_SECONDS", 600),
+            github_token=(env.get("GITHUB_TOKEN") or "").strip(),
+            gmail_client_id=(env.get("GMAIL_CLIENT_ID") or "").strip(),
+            gmail_client_secret=(env.get("GMAIL_CLIENT_SECRET") or "").strip(),
+            gmail_refresh_token=(env.get("GMAIL_REFRESH_TOKEN") or "").strip(),
+            memory_path=Path(env.get("MEMORY_PATH") or (data_dir / "memory.db")).expanduser(),
         )
 
     def problems(self) -> list[str]:
@@ -179,6 +190,9 @@ class Settings:
         if self.provider not in NO_KEY_PROVIDERS and not self.api_key:
             issues.append(f"MODEL_API_KEY is empty (provider={self.provider} needs a key)")
         return issues
+
+    def gmail_ready(self) -> bool:
+        return bool(self.gmail_client_id and self.gmail_client_secret and self.gmail_refresh_token)
 
     def telegram_problems(self) -> list[str]:
         """Why the Telegram bot may not start. It fails closed, never open."""

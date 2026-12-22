@@ -14,7 +14,10 @@ import time
 from .agent import Agent
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
+from .github_tool import add_github_tools
+from .gmail_tool import add_gmail_tools
 from .health import start_health_server, start_self_ping
+from .memory import Memory, add_memory_tools
 from .llm import LLM, LLMError
 from .sessions import SessionStore
 from .telegram_bot import TelegramBot
@@ -32,6 +35,17 @@ def build(settings: Settings) -> Agent:
         enable_browser=settings.enable_browser,
         enable_shell=settings.enable_shell,
     )
+    memory = Memory(settings.memory_path)
+    add_memory_tools(tools, memory)
+    if settings.github_token:
+        add_github_tools(tools, settings.github_token)
+    if settings.gmail_ready():
+        add_gmail_tools(
+            tools,
+            settings.gmail_client_id,
+            settings.gmail_client_secret,
+            settings.gmail_refresh_token,
+        )
     llm = LLM(
         settings.base_url,
         settings.model,
@@ -49,6 +63,7 @@ def build(settings: Settings) -> Agent:
         owner=OWNER,
         workspace=str(workspace.root),
         on_event=print_event,
+        memory=memory,
     )
 
 
@@ -61,6 +76,17 @@ def check_model(settings: Settings) -> int:
     print(f"provider : {settings.provider}")
     print(f"model    : {settings.model}")
     print(f"endpoint : {settings.base_url}{settings.chat_path}")
+    memory = Memory(settings.memory_path)
+    add_memory_tools(tools, memory)
+    if settings.github_token:
+        add_github_tools(tools, settings.github_token)
+    if settings.gmail_ready():
+        add_gmail_tools(
+            tools,
+            settings.gmail_client_id,
+            settings.gmail_client_secret,
+            settings.gmail_refresh_token,
+        )
     llm = LLM(
         settings.base_url,
         settings.model,
