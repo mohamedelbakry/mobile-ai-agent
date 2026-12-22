@@ -81,8 +81,8 @@ class Tool:
             "type": "function",
             "function": {
                 "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
+                "description": _short(self.description, MAX_TOOL_DESC),
+                "parameters": _trim_params(self.parameters),
             },
         }
 
@@ -114,6 +114,40 @@ class Tools:
             return f"error: {exc}"
         except Exception as exc:  # a tool must never kill the loop
             return f"error: {name} failed: {type(exc).__name__}: {exc}"
+
+
+# The whole tool list travels with every single request, and on a free tier the
+# tokens per minute are the real limit: 32 tools with full descriptions came to
+# ~3,500 tokens before the user had typed anything. Descriptions are cut to what
+# the model needs to choose the tool; the long explanation lives in the README.
+MAX_TOOL_DESC = 130
+MAX_PARAM_DESC = 70
+
+
+def _short(text: str, limit: int) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    cut = clean[:limit].rsplit(" ", 1)[0].rstrip(",;:-")
+    return cut + "."
+
+
+def _trim_params(parameters: dict) -> dict:
+    """Same shape, shorter prose: names and types carry most of the meaning."""
+    if not isinstance(parameters, dict):
+        return parameters
+    trimmed = dict(parameters)
+    props = parameters.get("properties")
+    if isinstance(props, dict):
+        new_props = {}
+        for name, spec in props.items():
+            if isinstance(spec, dict):
+                spec = dict(spec)
+                if "description" in spec:
+                    spec["description"] = _short(spec["description"], MAX_PARAM_DESC)
+            new_props[name] = spec
+        trimmed["properties"] = new_props
+    return trimmed
 
 
 def _obj(props: dict, required: list[str]) -> dict:

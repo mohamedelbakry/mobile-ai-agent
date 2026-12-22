@@ -71,3 +71,41 @@ class ToolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SchemaBudgetTest(unittest.TestCase):
+    """The tool list rides on every request: keep it from creeping back up."""
+
+    def test_descriptions_are_short_enough_for_a_free_tier(self):
+        import json
+        import os
+        import tempfile
+
+        from app.__main__ import build
+        from app.config import Settings
+
+        env = {
+            "MODEL_PROVIDER": "groq",
+            "MODEL_API_KEY": "k",
+            "DATA_DIR": tempfile.mkdtemp(),
+            "ENABLE_SHELL": "true",
+            "GEMINI_API_KEY": "g",
+            "BROWSERLESS_API_KEY": "b",
+        }
+        old = dict(os.environ)
+        os.environ.update(env)
+        try:
+            agent = build(Settings.from_env())
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        schemas = agent.tools.schemas()
+        self.assertGreaterEqual(len(schemas), 20)
+        for schema in schemas:
+            function = schema["function"]
+            self.assertLessEqual(len(function["description"]), 131, function["name"])
+            for name, spec in (function["parameters"].get("properties") or {}).items():
+                if isinstance(spec, dict) and spec.get("description"):
+                    self.assertLessEqual(len(spec["description"]), 71, f"{function['name']}.{name}")
+        total = len(json.dumps(schemas))
+        self.assertLess(total, 14_000, f"tool schemas grew to {total} chars")
