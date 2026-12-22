@@ -56,6 +56,13 @@ without it. A stranger who messages it gets their own numeric id back and nothin
   On a 429, a 503, a timeout or any provider error the request moves to the next
   provider instead of failing. Add `GEMINI_API_KEY`, `CEREBRAS_API_KEY`,
   `OPENROUTER_API_KEY` or `COHERE_API_KEY` and the chain widens with no code change.
+- **No reusable secret in a URL or an app.** Access is per device: the page asks
+  for a six-digit code that lives ten minutes, a person approves it once on the
+  host (`python -m app --approve-code 123456`), and approval mints a device token
+  stored only as a SHA-256 hash, handed to that page once and kept in an HttpOnly
+  cookie. `--devices` lists them, `--revoke-device ID` kills one. Requests are
+  logged with the path, the status and a short fingerprint of the key presented,
+  never the key.
 - **Speech out.** A `say` tool turns a reply into a real audio file and sends it
   as a Telegram voice note (Gemini TTS first, Groq's Orpheus as the fallback; the
   Arabic model is chosen for Arabic text). The file's duration is read back from

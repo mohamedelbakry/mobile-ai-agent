@@ -105,10 +105,10 @@ class HostWiringTest(unittest.TestCase):
         captured = {}
 
         def fake_start(
-            port, respond, status="", token="", name="Sanad", attach=None, entry_token=""
+            port, respond, status="", token="", name="Sanad", attach=None, devices=None
         ):
             captured["attach"] = attach
-            captured["entry_token"] = entry_token
+            captured["devices"] = devices
             raise SystemExit(0)
 
         env = {
@@ -117,7 +117,6 @@ class HostWiringTest(unittest.TestCase):
             "MODEL_PROVIDER": "groq",
             "MODEL_API_KEY": "k",
             "DATA_DIR": tempfile.mkdtemp(),
-            "SANAD_ENTRY_TOKEN": "door-token",
         }
         with mock.patch.object(entry, "start_web_chat", fake_start), mock.patch.object(
             entry, "load_env_file", lambda *a, **k: None
@@ -125,7 +124,9 @@ class HostWiringTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 entry.main([])
         self.assertIsNotNone(captured.get("attach"), "uploads must be wired on the host path")
-        self.assertEqual(captured.get("entry_token"), "door-token", "the door link must reach the server")
+        self.assertIsNotNone(
+            captured.get("devices"), "enrollment must reach the server on the host path"
+        )
 
 
 if __name__ == "__main__":

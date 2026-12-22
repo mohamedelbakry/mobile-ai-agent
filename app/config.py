@@ -137,9 +137,6 @@ class Settings:
     gmail_refresh_token: str = ""
     browserless_api_key: str = ""
     web_chat_token: str = ""
-    # The personal door: /u/<entry_token> sets the chat cookie, so he never
-    # pastes a key. Rotating this one variable kills every old link.
-    entry_token: str = ""
     memory_path: Path = Path("./data/memory.db")
     task_timezone: str = "Africa/Cairo"
     turso_url: str = ""
@@ -210,7 +207,6 @@ class Settings:
             gmail_refresh_token=(env.get("GMAIL_REFRESH_TOKEN") or "").strip(),
             browserless_api_key=(env.get("BROWSERLESS_API_KEY") or "").strip(),
             web_chat_token=(env.get("WEB_CHAT_TOKEN") or "").strip(),
-            entry_token=(env.get("SANAD_ENTRY_TOKEN") or "").strip(),
             memory_path=Path(env.get("MEMORY_PATH") or (data_dir / "memory.db")).expanduser(),
             task_timezone=(env.get("TASK_TIMEZONE") or "Africa/Cairo").strip(),
             turso_url=(env.get("TURSO_DATABASE_URL") or "").strip(),

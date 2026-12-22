@@ -12,6 +12,7 @@ per-minute limit means a leaked key cannot hammer the model or the owner's mail.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import queue
@@ -32,7 +33,70 @@ RATE_LIMIT = 20  # requests per minute per key
 RATE_WINDOW = 60.0
 MAX_MESSAGE = 4_000
 
-PRIVATE_PAGE = """<!DOCTYPE html>
+ENROLL_PAGE = """<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0f14">
+<title>\u0633\u0646\u062f</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0f14; color: #e8eef6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { min-height: 100%; display: flex; flex-direction: column; gap: 16px;
+    align-items: center; justify-content: center; padding: 26px; text-align: center; }
+  h1 { font-size: 26px; margin: 0; color: #60a5fa; }
+  p { margin: 0; line-height: 1.7; font-size: 16px; color: #b9c6d4; max-width: 34ch; }
+  button { padding: 14px 22px; border-radius: 14px; border: 0; background: #2563eb;
+    color: #fff; font: inherit; font-weight: 700; font-size: 17px; }
+  button[disabled] { opacity: .5; }
+  #code { font-size: 44px; letter-spacing: 8px; font-weight: 800; color: #60a5fa;
+    direction: ltr; }
+  .err { color: #ffd7d7; }
+</style>
+</head>
+<body>
+<main>
+  <h1>\u0633\u0646\u062f</h1>
+  <p>\u062f\u0647 \u0645\u0633\u0627\u0639\u062f \u062e\u0627\u0635 \u0628\u0645\u062d\u0645\u062f\u060c \u0645\u0634 \u0644\u0644\u0639\u0627\u0645.</p>
+  <p>\u0639\u0634\u0627\u0646 \u062a\u062f\u062e\u0644 \u0645\u0646 \u0627\u0644\u062c\u0647\u0627\u0632 \u062f\u0647\u060c \u0627\u0637\u0644\u0628 \u0643\u0648\u062f \u0648\u0627\u0628\u0639\u062a\u0647 \u0644\u0645\u062d\u0645\u062f.</p>
+  <button id="go">\u0637\u0644\u0628 \u0643\u0648\u062f \u062f\u062e\u0648\u0644</button>
+  <div id="out"></div>
+</main>
+<script>
+(function () {
+  var go = document.getElementById('go'), out = document.getElementById('out');
+  function show(html, cls) { out.innerHTML = html; if (cls) out.className = cls; }
+  go.addEventListener('click', function () {
+    go.disabled = true;
+    show('...');
+    fetch('/api/enroll/new', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.code) throw new Error(d.error || '\u0645\u0634 \u0642\u0627\u062f\u0631 \u0623\u0637\u0644\u0628 \u0643\u0648\u062f');
+        show('<div id="code">' + d.code + '</div><p>\u0627\u0628\u0639\u062a \u0627\u0644\u0643\u0648\u062f \u062f\u0647 \u0644\u0645\u062d\u0645\u062f. \u0628\u064a\u0635\u0644\u062d \u0644\u0645\u062f\u0629 10 \u062f\u0642\u0627\u064a\u0642.</p><p id="wait">\u0645\u0633\u062a\u0646\u064a \u0627\u0644\u0645\u0648\u0627\u0641\u0642\u0629...</p>');
+        var started = Date.now();
+        (function poll() {
+          fetch('/api/enroll?id=' + encodeURIComponent(d.id), { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (s) {
+              if (s.status === 'approved' || s.status === 'claimed') { location.replace('/chat'); return; }
+              if (s.status === 'expired') { show('<p class="err">\u0627\u0644\u0643\u0648\u062f \u0627\u0646\u062a\u0647\u062a \u0645\u062f\u062a\u0647\u060c \u0627\u0637\u0644\u0628 \u0648\u0627\u062d\u062f \u062c\u062f\u064a\u062f.</p>'); go.disabled = false; return; }
+              if (Date.now() - started > 11 * 60 * 1000) { show('<p class="err">\u0627\u0644\u0643\u0648\u062f \u0627\u0646\u062a\u0647\u062a \u0645\u062f\u062a\u0647.</p>'); go.disabled = false; return; }
+              setTimeout(poll, 3000);
+            })
+            .catch(function () { setTimeout(poll, 4000); });
+        })();
+      })
+      .catch(function (e) { show('<p class="err">' + e.message + '</p>'); go.disabled = false; });
+  });
+})();
+</script>
+</body>
+</html>
+"""
+
+PAGE = """<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
@@ -395,7 +459,7 @@ class Jobs:
                     self._jobs[job_id] = result
 
 
-def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, entry_token: str = ""):
+def _make_handler(respond, status: str, token: str, agent_name: str, attach=None, devices=None):
     line = f"{agent_name} is up ({status})" if status else f"{agent_name} is running"
     limiter = RateLimiter()
     jobs = Jobs(respond)
@@ -437,8 +501,41 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                 or self._cookie_key()
             )
 
+        def _authorized(self, given: str) -> bool:
+            """The owner's own master key, or a live enrolled device."""
+            if key_matches(given, token):
+                return True
+            if devices is not None:
+                try:
+                    return bool(devices.check(given))
+                except Exception:
+                    return False
+            return False
+
         def log_message(self, *args) -> None:
             return
+
+        def log_request(self, code="-", size="-") -> None:
+            """One line per request: path, status, and a fingerprint of the key.
+
+            Never the key itself, and never the query string - the fingerprint is
+            enough to tell a device apart from a stranger without keeping a secret
+            in the log.
+            """
+            try:
+                parsed = urlparse(self.path or "/")
+                given = (
+                    self.headers.get("X-Sanad-Key")
+                    or (parse_qs(parsed.query).get("k", [""])[0])
+                    or self._cookie_key()
+                )
+                fingerprint = hashlib.sha256(given.encode("utf-8")).hexdigest()[:8] if given else "-"
+                print(
+                    f"req {self.command} {parsed.path} {code} key={fingerprint}",
+                    flush=True,
+                )
+            except Exception:
+                return
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path or "/")
@@ -464,25 +561,25 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                 )
             if path == "/icon.svg":
                 return self._send(200, ICON.encode("utf-8"), "image/svg+xml")
-            if path.startswith("/u/"):
-                # The personal link. Opening it once sets the same HttpOnly cookie
-                # the ?k= flow sets, so he never has to paste anything. Rotating
-                # SANAD_ENTRY_TOKEN kills every old link; the API key is untouched.
-                given = unquote(path[3:].strip("/"))
-                if token and entry_token and hmac.compare_digest(given, entry_token):
-                    return self._send(
-                        302,
-                        b"",
-                        "text/plain; charset=utf-8",
-                        {
-                            "Location": "/chat",
-                            "Set-Cookie": (
-                                f"{COOKIE}={token}; Path=/; Max-Age=31536000; "
-                                "HttpOnly; Secure; SameSite=Strict"
-                            ),
-                        },
+            if path == "/api/enroll/new":
+                if devices is None:
+                    return self._text(503, json.dumps({"error": "enrollment is off"}), "application/json")
+                if not limiter.allow("enroll:" + str(self.client_address[0]), ):
+                    return self._text(429, json.dumps({"error": "slow down"}), "application/json")
+                return self._text(200, json.dumps(devices.start()), "application/json")
+            if path == "/api/enroll":
+                if devices is None:
+                    return self._text(503, json.dumps({"error": "enrollment is off"}), "application/json")
+                info = devices.collect(query.get("id", [""])[0])
+                extra = {}
+                if info.get("status") == "approved" and info.get("token"):
+                    extra["Set-Cookie"] = (
+                        f"{COOKIE}={info.pop('token')}; Path=/; Max-Age=31536000; "
+                        "HttpOnly; Secure; SameSite=Strict"
                     )
-                return self._text(404, "not found\n")
+                return self._send(
+                    200, json.dumps(info).encode("utf-8"), "application/json", extra
+                )
             if path in ("/chat", "/app"):
                 extra = {}
                 given = query.get("k", [""])[0]
@@ -491,12 +588,10 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                         f"{COOKIE}={given}; Path=/; Max-Age=2592000; HttpOnly; "
                         "Secure; SameSite=Strict"
                     )
-                elif not key_matches(self._cookie_key(), token) and not (
-                    given and key_matches(given, token)
-                ):
-                    # No door key: say it is private, do not show a chat that cannot work.
+                if not self._authorized(self._given_key(query)):
+                    # No key and no enrolled device: show the way in, not a dead chat.
                     return self._send(
-                        200, PRIVATE_PAGE.encode("utf-8"), "text/html; charset=utf-8", extra
+                        200, ENROLL_PAGE.encode("utf-8"), "text/html; charset=utf-8", extra
                     )
                 return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8", extra)
             if path == "/":
@@ -520,7 +615,7 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                 return self._text(404, "not found\n")
             query = parse_qs(parsed.query)
             given = self._given_key(query)
-            if not key_matches(given, token):
+            if not self._authorized(given):
                 return self._text(401, json.dumps({"error": "unauthorized"}), "application/json")
             if not limiter.allow(given):
                 return self._text(429, json.dumps({"error": "rate limited"}), "application/json")
@@ -603,11 +698,11 @@ def start_web_chat(
     token: str = "",
     agent_name: str = "Sanad",
     attach=None,
-    entry_token: str = "",
+    devices=None,
 ) -> ThreadingHTTPServer:
     """Serve the chat page, the manifest and /api/message on `port`."""
     server = ThreadingHTTPServer(
-        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach, entry_token)
+        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach, devices)
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

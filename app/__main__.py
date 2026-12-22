@@ -17,6 +17,7 @@ from .attachments import Attachments
 from .browser_tool import add_browser_tools
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
+from .devices import DeviceStore
 from .files_tool import Outbox, add_delivery_tool, add_file_tools
 from .github_tool import add_github_tools
 from .gmail_tool import add_gmail_tools, probe as gmail_probe
@@ -92,6 +93,7 @@ def build(settings: Settings) -> Agent:
         memory=memory,
     )
     agent.schedules = schedules  # type: ignore[attr-defined]
+    agent.devices = DeviceStore(db)  # type: ignore[attr-defined]
     return agent
 
 
@@ -164,7 +166,7 @@ def start_scheduler(sessions: SessionStore, settings: Settings, notify=None) -> 
     return scheduler
 
 
-def _stay_up(settings: Settings, status: str, sessions=None, attach=None) -> int:
+def _stay_up(settings: Settings, status: str, sessions=None, attach=None, devices=None) -> int:
     """Keep a host container up when there is nothing to serve yet.
 
     Used when a host expects a long-running web service (PORT is set) but
@@ -181,7 +183,7 @@ def _stay_up(settings: Settings, status: str, sessions=None, attach=None) -> int
             settings.web_chat_token,
             AGENT_NAME,
             attach=attach,
-            entry_token=settings.entry_token,
+            devices=devices,
         )
         print(f"web chat on :{settings.port} ({status})", flush=True)
     if settings.self_ping_url:
@@ -227,9 +229,54 @@ def main(argv: list[str] | None = None) -> int:
     if "--check" in argv:
         return check_model(settings)
 
+    if "--approve-code" in argv:
+        devices = getattr(agent, "devices", None)
+        if devices is None:
+            print("✗ no device store is available")
+            return 2
+        code = ""
+        at = argv.index("--approve-code")
+        if at + 1 < len(argv):
+            code = argv[at + 1]
+        result = devices.approve(code, label="phone")
+        if not result.get("ok"):
+            print(f"✗ {result.get('error')}")
+            return 1
+        print(f"✓ device {result['device_id']} approved; its page will pick up the cookie")
+        return 0
+    if "--devices" in argv:
+        devices = getattr(agent, "devices", None)
+        if devices is None:
+            print("✗ no device store is available")
+            return 2
+        rows = devices.devices()
+        if not rows:
+            print("no devices enrolled")
+        for row in rows:
+            state = "revoked" if row.get("revoked") else "active"
+            print(
+                f"{row['id']:>3}  {state:7s}  {row.get('label')}  "
+                f"created {row.get('created_at')}  last seen {row.get('last_seen') or 'never'}"
+            )
+        return 0
+    if "--revoke-device" in argv:
+        devices = getattr(agent, "devices", None)
+        if devices is None:
+            print("✗ no device store is available")
+            return 2
+        at = argv.index("--revoke-device")
+        target = argv[at + 1] if at + 1 < len(argv) else ""
+        result = devices.revoke(target)
+        if not result.get("ok"):
+            print(f"✗ {result.get('error')}")
+            return 1
+        print(f"✓ device {result['device_id']} revoked")
+        return 0
+
     sessions = SessionStore(agent, max_sessions=50)
     # The chat page hands uploads to the same attachment path Telegram uses:
     # images go to vision, PDFs to text extraction, voice notes to Whisper.
+    web_devices = getattr(agent, "devices", None)
     web_attachments = Attachments(
         token=settings.telegram_token or "",
         directory=settings.workspace_dir / "attachments",
@@ -245,12 +292,14 @@ def main(argv: list[str] | None = None) -> int:
             print("\nThe bot fails closed: it will not run without a known owner id.")
             if not settings.port:
                 return 2
-            return _stay_up(settings, "not serving: " + problems[0], sessions, web_attachments)
+            return _stay_up(
+                settings, "not serving: " + problems[0], sessions, web_attachments, web_devices
+            )
         if settings.port:
             start_web_chat(
                 settings.port, sessions.respond, "telegram listening",
                 settings.web_chat_token, AGENT_NAME, attach=web_attachments,
-                entry_token=settings.entry_token,
+                devices=web_devices,
             )
             print(f"web chat on :{settings.port}", flush=True)
         if settings.self_ping_url:
@@ -294,7 +343,11 @@ def main(argv: list[str] | None = None) -> int:
     if settings.port:
         # Host mode, no Telegram token yet: stay up and say so on /.
         return _stay_up(
-            settings, "waiting for Telegram credentials", sessions, web_attachments
+            settings,
+            "waiting for Telegram credentials",
+            sessions,
+            web_attachments,
+            web_devices,
         )
 
     return run_cli(sessions, agent, settings, name=AGENT_NAME)
