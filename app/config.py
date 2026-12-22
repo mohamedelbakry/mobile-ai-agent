@@ -214,6 +214,7 @@ class Settings:
             web_chat_token=(env.get("WEB_CHAT_TOKEN") or "").strip(),
             public_url=(
                 env.get("SANAD_PUBLIC_URL")
+                or env.get("RENDER_EXTERNAL_URL")
                 or (f"https://{env['RENDER_EXTERNAL_HOSTNAME']}" if env.get("RENDER_EXTERNAL_HOSTNAME") else "")
             ).strip(),
             memory_path=Path(env.get("MEMORY_PATH") or (data_dir / "memory.db")).expanduser(),
