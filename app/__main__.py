@@ -19,6 +19,7 @@ from .gmail_tool import add_gmail_tools
 from .health import start_health_server, start_self_ping
 from .memory import Memory, add_memory_tools
 from .schedules import ScheduleStore, Scheduler, add_schedule_tools
+from .store import open_db
 from .llm import LLM, LLMError
 from .sessions import SessionStore
 from .telegram_bot import TelegramBot
@@ -36,9 +37,10 @@ def build(settings: Settings) -> Agent:
         enable_browser=settings.enable_browser,
         enable_shell=settings.enable_shell,
     )
-    memory = Memory(settings.memory_path)
+    db = open_db(settings.memory_path, settings.turso_url, settings.turso_token)
+    memory = Memory(db)
     add_memory_tools(tools, memory)
-    schedules = ScheduleStore(settings.memory_path, settings.task_timezone)
+    schedules = ScheduleStore(db, settings.task_timezone)
     add_schedule_tools(tools, schedules)
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
@@ -81,9 +83,10 @@ def check_model(settings: Settings) -> int:
     print(f"provider : {settings.provider}")
     print(f"model    : {settings.model}")
     print(f"endpoint : {settings.base_url}{settings.chat_path}")
-    memory = Memory(settings.memory_path)
+    db = open_db(settings.memory_path, settings.turso_url, settings.turso_token)
+    memory = Memory(db)
     add_memory_tools(tools, memory)
-    schedules = ScheduleStore(settings.memory_path, settings.task_timezone)
+    schedules = ScheduleStore(db, settings.task_timezone)
     add_schedule_tools(tools, schedules)
     if settings.github_token:
         add_github_tools(tools, settings.github_token)

@@ -8,10 +8,11 @@ front of the model. Memory must not fill the context window.
 
 from __future__ import annotations
 
-import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .store import SQLiteDB
 
 # How much remembered text may go into the prompt at the start of a chat.
 MAX_CONTEXT_CHARS = 1200
@@ -35,12 +36,15 @@ def _now() -> str:
 class Memory:
     """Add, search and forget facts. Safe to call from more than one thread."""
 
-    def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, db) -> None:
+        """`db` is a path (a local file) or an open store from app.store."""
         self._lock = threading.RLock()  # forget() searches while holding it
-        self._db = sqlite3.connect(str(self.path), check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
+        if hasattr(db, "execute"):
+            self._db = db
+            self.path = getattr(db, "path", None)
+        else:
+            self.path = Path(db)
+            self._db = SQLiteDB(self.path)
         with self._lock:
             self._db.executescript(SCHEMA)
             self._db.commit()
@@ -89,7 +93,7 @@ class Memory:
         words = [w.strip() for w in (query or "").replace(",", " ").split()]
         return [w for w in words if len(w) >= 2][:8]
 
-    def _search_rows(self, query: str, limit: int = 5) -> list[sqlite3.Row]:
+    def _search_rows(self, query: str, limit: int = 5) -> list[dict]:
         terms = self._terms(query)
         if not terms:
             return []
@@ -115,7 +119,8 @@ class Memory:
 
     def count(self) -> int:
         with self._lock:
-            return int(self._db.execute("SELECT COUNT(*) FROM facts").fetchone()[0])
+            row = self._db.execute("SELECT COUNT(*) AS n FROM facts").fetchone()
+            return int(row["n"] if row else 0)
 
     # ---------------------------------------------------------------- prompting
     def context_for(self, text: str, limit: int = 8) -> str:
