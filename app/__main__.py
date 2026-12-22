@@ -13,6 +13,7 @@ import time
 
 from .agent import Agent
 from .attachments import Attachments
+from .browser_tool import add_browser_tools
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
 from .github_tool import add_github_tools
@@ -45,6 +46,8 @@ def build(settings: Settings) -> Agent:
     add_schedule_tools(tools, schedules)
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
+    if settings.browserless_api_key:
+        add_browser_tools(tools, settings.browserless_api_key)
     if settings.gmail_ready():
         add_gmail_tools(
             tools,
@@ -180,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "posture     : "
             f"shell={'on' if settings.enable_shell else 'off'}, "
-            f"browser={'on' if settings.enable_browser else 'off'}, "
+            f"browser={'browserless' if settings.browserless_api_key else ('on' if settings.enable_browser else 'off')}, "
             f"memory={'turso' if settings.turso_url else 'local'}",
             flush=True,
         )
