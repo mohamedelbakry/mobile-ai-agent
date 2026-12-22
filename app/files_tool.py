@@ -244,7 +244,7 @@ def add_file_tools(tools, workspace) -> None:
 
     tools.add(
         Tool(
-            "python_run",
+            "python",
             "Run Python in the workspace for analysis or data work. The working "
             "directory is the workspace, and anything you print comes back.",
             _obj(
