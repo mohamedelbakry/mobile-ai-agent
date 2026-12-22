@@ -1,0 +1,306 @@
+"""The chat page and the HTTP endpoint behind it.
+
+One page, one endpoint, one shared key. The Android app is a WebView that loads
+/chat and posts to /api/message, so this module is what makes the agent reachable
+from a phone that has no Telegram and no Google Play.
+
+Auth is a shared secret (WEB_CHAT_TOKEN): accepted as the X-Sanad-Key header, or
+as ?k= on /chat once, which sets an HttpOnly cookie so the page's own JavaScript
+never has to hold the key. A key that is missing or wrong is a 401, and a small
+per-minute limit means a leaked key cannot hammer the model or the owner's mail.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import threading
+import time
+from collections import defaultdict, deque
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from .health import PRIVACY
+
+COOKIE = "sanad_key"
+MAX_BODY = 32_000
+RATE_LIMIT = 20  # requests per minute per key
+RATE_WINDOW = 60.0
+MAX_MESSAGE = 4_000
+
+PAGE = """<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>\u0633\u0646\u062f</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0b0f14; color: #e8eef6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 12px 14px; font-weight: 600; border-bottom: 1px solid #1b2530;
+    position: sticky; top: 0; background: #0b0f14; }
+  #log { flex: 1; overflow-y: auto; padding: 12px 12px 96px; -webkit-overflow-scrolling: touch; }
+  .msg { max-width: 88%; margin: 6px 0; padding: 9px 12px; border-radius: 14px;
+    line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; font-size: 15px; }
+  .me { margin-inline-start: auto; background: #1d4ed8; color: #fff; }
+  .it { margin-inline-end: auto; background: #16202b; }
+  .err { background: #3b1d1d; color: #ffd7d7; }
+  form { position: fixed; inset-inline: 0; bottom: 0; display: flex; gap: 8px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: #0e151d;
+    border-top: 1px solid #1b2530; }
+  textarea { flex: 1; resize: none; min-height: 42px; max-height: 120px; padding: 10px;
+    border-radius: 12px; border: 1px solid #26333f; background: #101a24; color: inherit;
+    font: inherit; font-size: 16px; }
+  button { padding: 0 16px; border-radius: 12px; border: 0; background: #2563eb;
+    color: #fff; font: inherit; font-weight: 600; }
+  button[disabled] { opacity: .5; }
+</style>
+</head>
+<body>
+<header>\u0633\u0646\u062f</header>
+<div id="log"></div>
+<form id="f">
+  <textarea id="t" rows="1" placeholder="\u0627\u0643\u062a\u0628..." autocomplete="off"></textarea>
+  <button id="b" type="submit">\u0625\u0631\u0633\u0627\u0644</button>
+</form>
+<script>
+(function () {
+  var log = document.getElementById('log'), form = document.getElementById('f');
+  var input = document.getElementById('t'), button = document.getElementById('b');
+  var KEY = new URLSearchParams(location.search).get('k');
+
+  function add(text, cls) {
+    var d = document.createElement('div');
+    d.className = 'msg ' + cls;
+    d.textContent = text;
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  }
+
+  input.addEventListener('input', function () {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  });
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    input.style.height = 'auto';
+    add(text, 'me');
+    button.disabled = true;
+    var thinking = add('...', 'it');
+    var headers = { 'Content-Type': 'application/json' };
+    if (KEY) headers['X-Sanad-Key'] = KEY;
+    fetch('/api/message', {
+      method: 'POST',
+      headers: headers,
+      credentials: 'same-origin',
+      body: JSON.stringify({ message: text })
+    }).then(function (r) {
+      if (r.status === 401) throw new Error('\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0645\u0634 \u0645\u0638\u0628\u0648\u0637. \u0627\u0641\u062a\u062d \u0627\u0644\u0635\u0641\u062d\u0629 \u0645\u0646 \u0627\u0644\u062a\u0637\u0628\u064a\u0642.');
+      if (r.status === 429) throw new Error('\u0627\u0633\u062a\u0646\u0649 \u0634\u0648\u064a\u0629\u060c \u0641\u064a \u0631\u0633\u0627\u064a\u0644 \u0643\u062a\u064a\u0631.');
+      if (!r.ok) throw new Error('\u062d\u0635\u0644\u062a \u0645\u0634\u0643\u0644\u0629 (' + r.status + ')');
+      return r.json();
+    }).then(function (data) {
+      thinking.textContent = data.reply || '(\u0645\u0641\u064a\u0634 \u0631\u062f)';
+    }).catch(function (err) {
+      thinking.className = 'msg err';
+      thinking.textContent = err.message;
+    }).then(function () {
+      button.disabled = false;
+      input.focus();
+    });
+  });
+})();
+</script>
+</body>
+</html>
+"""
+
+MANIFEST = {
+    "name": "Sanad",
+    "short_name": "\u0633\u0646\u062f",
+    "description": "\u0645\u0633\u0627\u0639\u062f \u0645\u062d\u0645\u062f \u0627\u0644\u0634\u062e\u0635\u064a",
+    "start_url": "/chat",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#0b0f14",
+    "theme_color": "#0b0f14",
+    "dir": "rtl",
+    "lang": "ar",
+    "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
+}
+
+ICON = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">'
+    '<rect width="192" height="192" rx="36" fill="#0b0f14"/>'
+    '<text x="96" y="124" font-family="sans-serif" font-size="72" font-weight="700" '
+    'fill="#60a5fa" text-anchor="middle">\u0633\u0646\u062f</text></svg>'
+)
+
+
+class RateLimiter:
+    """A small per-key sliding window."""
+
+    def __init__(self, limit: int = RATE_LIMIT, window: float = RATE_WINDOW) -> None:
+        self.limit = limit
+        self.window = window
+        self.hits: dict[str, deque] = defaultdict(deque)
+        self.lock = threading.Lock()
+
+    def allow(self, key: str, now: float | None = None) -> bool:
+        moment = time.monotonic() if now is None else now
+        with self.lock:
+            bucket = self.hits[key]
+            while bucket and moment - bucket[0] > self.window:
+                bucket.popleft()
+            if len(bucket) >= self.limit:
+                return False
+            bucket.append(moment)
+            return True
+
+
+def key_matches(given: str, expected: str) -> bool:
+    if not expected:
+        return False
+    return hmac.compare_digest(str(given or ""), str(expected))
+
+
+def _make_handler(respond, status: str, token: str, agent_name: str):
+    line = f"{agent_name} is up ({status})" if status else f"{agent_name} is running"
+    limiter = RateLimiter()
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "sanad"
+        protocol_version = "HTTP/1.1"
+
+        def _send(self, code, body: bytes, ctype: str, extra=None) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            for name, value in (extra or {}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _text(self, code, text: str, ctype: str = "text/plain; charset=utf-8") -> None:
+            self._send(code, text.encode("utf-8"), ctype)
+
+        def _cookie_key(self) -> str:
+            raw = self.headers.get("Cookie")
+            if not raw:
+                return ""
+            jar = SimpleCookie()
+            try:
+                jar.load(raw)
+            except Exception:
+                return ""
+            morsel = jar.get(COOKIE)
+            return morsel.value if morsel else ""
+
+        def _given_key(self, query: dict) -> str:
+            return (
+                self.headers.get("X-Sanad-Key")
+                or (query.get("k", [""])[0] if query else "")
+                or self._cookie_key()
+            )
+
+        def log_message(self, *args) -> None:
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path or "/")
+            path = parsed.path.rstrip("/") or "/"
+            query = parse_qs(parsed.query)
+
+            if path == "/health":
+                return self._text(200, line + "\n")
+            if path == "/privacy":
+                return self._text(200, PRIVACY)
+            if path == "/manifest.webmanifest":
+                return self._send(
+                    200,
+                    json.dumps(MANIFEST, ensure_ascii=False).encode("utf-8"),
+                    "application/manifest+json; charset=utf-8",
+                )
+            if path == "/icon.svg":
+                return self._send(200, ICON.encode("utf-8"), "image/svg+xml")
+            if path in ("/chat", "/app"):
+                extra = {}
+                given = query.get("k", [""])[0]
+                if given and key_matches(given, token):
+                    extra["Set-Cookie"] = (
+                        f"{COOKIE}={given}; Path=/; Max-Age=2592000; HttpOnly; "
+                        "Secure; SameSite=Strict"
+                    )
+                return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8", extra)
+            if path == "/":
+                return self._send(302, b"", "text/plain; charset=utf-8", {"Location": "/chat"})
+            return self._text(404, "not found\n")
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path or "/")
+            path = parsed.path.rstrip("/") or "/"
+            if path != "/api/message":
+                return self._text(404, "not found\n")
+            query = parse_qs(parsed.query)
+            given = self._given_key(query)
+            if not key_matches(given, token):
+                return self._text(401, json.dumps({"error": "unauthorized"}), "application/json")
+            if not limiter.allow(given):
+                return self._text(429, json.dumps({"error": "rate limited"}), "application/json")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0 or length > MAX_BODY:
+                return self._text(400, json.dumps({"error": "bad length"}), "application/json")
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+                message = str(payload.get("message") or "").strip()
+            except Exception:
+                return self._text(400, json.dumps({"error": "bad json"}), "application/json")
+            if not message:
+                return self._text(400, json.dumps({"error": "empty message"}), "application/json")
+            if len(message) > MAX_MESSAGE:
+                message = message[:MAX_MESSAGE]
+            try:
+                reply = respond("web", message)
+            except Exception as exc:
+                return self._text(
+                    500,
+                    json.dumps({"error": f"agent failed: {type(exc).__name__}"}),
+                    "application/json",
+                )
+            return self._text(
+                200, json.dumps({"reply": reply or ""}, ensure_ascii=False), "application/json"
+            )
+
+    return Handler
+
+
+def start_web_chat(
+    port: int,
+    respond,
+    status: str = "",
+    token: str = "",
+    agent_name: str = "Sanad",
+) -> ThreadingHTTPServer:
+    """Serve the chat page, the manifest and /api/message on `port`."""
+    server = ThreadingHTTPServer(
+        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name)
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server

@@ -26,6 +26,7 @@ from .llm import LLM, LLMError
 from .sessions import SessionStore
 from .telegram_bot import TelegramBot
 from .tools import build_tools
+from .webchat import start_web_chat
 from .workspace import Workspace
 
 AGENT_NAME = "Sanad"
@@ -149,7 +150,7 @@ def start_scheduler(sessions: SessionStore, settings: Settings, notify=None) -> 
     return scheduler
 
 
-def _stay_up(settings: Settings, status: str) -> int:
+def _stay_up(settings: Settings, status: str, sessions=None) -> int:
     """Keep a host container up when there is nothing to serve yet.
 
     Used when a host expects a long-running web service (PORT is set) but
@@ -159,8 +160,14 @@ def _stay_up(settings: Settings, status: str) -> int:
     leaving the host to restart it in a loop.
     """
     if settings.port:
-        start_health_server(settings.port, AGENT_NAME, status)
-        print(f"health server on :{settings.port} ({status})", flush=True)
+        start_web_chat(
+            settings.port,
+            sessions.respond if sessions is not None else (lambda _k, _m: ""),
+            status,
+            settings.web_chat_token,
+            AGENT_NAME,
+        )
+        print(f"web chat on :{settings.port} ({status})", flush=True)
     if settings.self_ping_url:
         start_self_ping(settings.self_ping_url, settings.self_ping_seconds)
         print(f"self-ping every {settings.self_ping_seconds}s", flush=True)
@@ -210,10 +217,13 @@ def main(argv: list[str] | None = None) -> int:
             print("\nThe bot fails closed: it will not run without a known owner id.")
             if not settings.port:
                 return 2
-            return _stay_up(settings, "not serving: " + problems[0])
+            return _stay_up(settings, "not serving: " + problems[0], sessions)
         if settings.port:
-            start_health_server(settings.port, AGENT_NAME, "telegram listening")
-            print(f"health server on :{settings.port}", flush=True)
+            start_web_chat(
+                settings.port, sessions.respond, "telegram listening",
+                settings.web_chat_token, AGENT_NAME,
+            )
+            print(f"web chat on :{settings.port}", flush=True)
         if settings.self_ping_url:
             start_self_ping(settings.self_ping_url, settings.self_ping_seconds)
         start_scheduler(
@@ -250,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if settings.port:
         # Host mode, no Telegram token yet: stay up and say so on /.
-        return _stay_up(settings, "waiting for Telegram credentials")
+        return _stay_up(settings, "waiting for Telegram credentials", sessions)
 
     return run_cli(sessions, agent, settings, name=AGENT_NAME)
 

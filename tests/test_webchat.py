@@ -1,0 +1,132 @@
+import json
+import unittest
+import urllib.error
+import urllib.request
+
+from app.webchat import RateLimiter, key_matches, start_web_chat
+
+TOKEN = "test-key-123"
+
+
+class WebChatTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.replies = []
+
+        def respond(key, text):
+            cls.replies.append((key, text))
+            return f"echo: {text}"
+
+        cls.server = start_web_chat(0, respond, "testing", TOKEN, "Sanad")
+        cls.port = cls.server.server_address[1]
+        cls.base = f"http://127.0.0.1:{cls.port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def get(self, path, headers=None):
+        req = urllib.request.Request(self.base + path, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read().decode(), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(), dict(e.headers)
+
+    def post(self, payload, headers=None):
+        body = json.dumps(payload).encode()
+        hdrs = {"Content-Type": "application/json"}
+        hdrs.update(headers or {})
+        req = urllib.request.Request(self.base + "/api/message", data=body, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode() or "{}")
+
+    def test_chat_page_is_arabic_rtl_and_has_the_manifest(self):
+        status, body, headers = self.get("/chat")
+        self.assertEqual(status, 200)
+        self.assertIn('dir="rtl"', body)
+        self.assertIn("manifest.webmanifest", body)
+        self.assertIn("env(safe-area-inset-bottom)", body)
+
+    def test_root_redirects_to_chat(self):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            opener.open(self.base + "/", timeout=10)
+            self.fail("expected a redirect")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 302)
+            self.assertEqual(e.headers.get("Location"), "/chat")
+
+    def test_app_is_an_alias(self):
+        status, body, _ = self.get("/app")
+        self.assertEqual(status, 200)
+        self.assertIn('dir="rtl"', body)
+
+    def test_manifest_is_json(self):
+        status, body, _ = self.get("/manifest.webmanifest")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["name"], "Sanad")
+        self.assertEqual(data["display"], "standalone")
+
+    def test_health_line(self):
+        status, body, _ = self.get("/health")
+        self.assertEqual(status, 200)
+        self.assertIn("Sanad", body)
+
+    def test_message_without_key_is_401(self):
+        status, data = self.post({"message": "hi"})
+        self.assertEqual(status, 401)
+        self.assertEqual(data["error"], "unauthorized")
+
+    def test_message_with_wrong_key_is_401(self):
+        status, _ = self.post({"message": "hi"}, {"X-Sanad-Key": "wrong"})
+        self.assertEqual(status, 401)
+
+    def test_message_with_key_reaches_the_agent(self):
+        status, data = self.post({"message": "hello"}, {"X-Sanad-Key": TOKEN})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["reply"], "echo: hello")
+        self.assertIn(("web", "hello"), self.replies)
+
+    def test_empty_message_is_400(self):
+        status, _ = self.post({"message": "   "}, {"X-Sanad-Key": TOKEN})
+        self.assertEqual(status, 400)
+
+    def test_query_key_sets_a_cookie(self):
+        status, body, headers = self.get(f"/chat?k={TOKEN}")
+        self.assertEqual(status, 200)
+        cookie = headers.get("Set-Cookie", "")
+        self.assertIn("sanad_key=", cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("Secure", cookie)
+
+    def test_wrong_query_key_sets_no_cookie(self):
+        _, _, headers = self.get("/chat?k=nope")
+        self.assertNotIn("Set-Cookie", headers)
+
+
+class RateLimitTest(unittest.TestCase):
+    def test_limiter_trips(self):
+        limiter = RateLimiter(limit=3, window=60)
+        for i in range(3):
+            self.assertTrue(limiter.allow("k", now=float(i)))
+        self.assertFalse(limiter.allow("k", now=3.0))
+        self.assertTrue(limiter.allow("k", now=100.0))
+
+    def test_key_compare(self):
+        self.assertTrue(key_matches("abc", "abc"))
+        self.assertFalse(key_matches("abc", "abd"))
+        self.assertFalse(key_matches("", ""))
+        self.assertFalse(key_matches("abc", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
