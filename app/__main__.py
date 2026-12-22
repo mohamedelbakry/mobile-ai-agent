@@ -164,7 +164,7 @@ def start_scheduler(sessions: SessionStore, settings: Settings, notify=None) -> 
     return scheduler
 
 
-def _stay_up(settings: Settings, status: str, sessions=None) -> int:
+def _stay_up(settings: Settings, status: str, sessions=None, attach=None) -> int:
     """Keep a host container up when there is nothing to serve yet.
 
     Used when a host expects a long-running web service (PORT is set) but
@@ -180,6 +180,7 @@ def _stay_up(settings: Settings, status: str, sessions=None) -> int:
             status,
             settings.web_chat_token,
             AGENT_NAME,
+            attach=attach,
         )
         print(f"web chat on :{settings.port} ({status})", flush=True)
     if settings.self_ping_url:
@@ -226,6 +227,14 @@ def main(argv: list[str] | None = None) -> int:
         return check_model(settings)
 
     sessions = SessionStore(agent, max_sessions=50)
+    # The chat page hands uploads to the same attachment path Telegram uses:
+    # images go to vision, PDFs to text extraction, voice notes to Whisper.
+    web_attachments = Attachments(
+        token=settings.telegram_token or "",
+        directory=settings.workspace_dir / "attachments",
+        model_api_key=settings.api_key,
+        model_base_url=settings.base_url,
+    )
 
     if settings.telegram_token and "--cli" not in argv:
         problems = settings.telegram_problems()
@@ -235,11 +244,11 @@ def main(argv: list[str] | None = None) -> int:
             print("\nThe bot fails closed: it will not run without a known owner id.")
             if not settings.port:
                 return 2
-            return _stay_up(settings, "not serving: " + problems[0], sessions)
+            return _stay_up(settings, "not serving: " + problems[0], sessions, web_attachments)
         if settings.port:
             start_web_chat(
                 settings.port, sessions.respond, "telegram listening",
-                settings.web_chat_token, AGENT_NAME,
+                settings.web_chat_token, AGENT_NAME, attach=web_attachments,
             )
             print(f"web chat on :{settings.port}", flush=True)
         if settings.self_ping_url:

@@ -21,12 +21,13 @@ import uuid
 from collections import defaultdict, deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .health import PRIVACY
 
 COOKIE = "sanad_key"
 MAX_BODY = 32_000
+MAX_UPLOAD = 12_000_000  # a phone photo or a one-minute voice note, not a video
 RATE_LIMIT = 20  # requests per minute per key
 RATE_WINDOW = 60.0
 MAX_MESSAGE = 4_000
@@ -62,15 +63,22 @@ PAGE = """<!DOCTYPE html>
   button { padding: 0 16px; border-radius: 12px; border: 0; background: #2563eb;
     color: #fff; font: inherit; font-weight: 600; }
   button[disabled] { opacity: .5; }
+  button.mini { padding: 0 10px; background: #16202b; border: 1px solid #26333f;
+    font-size: 18px; line-height: 1; }
+  button.mini.on { background: #7f1d1d; border-color: #b91c1c; }
 </style>
 </head>
 <body>
 <header>\u0633\u0646\u062f</header>
 <div id="log"></div>
 <form id="f">
+  <button id="pick" class="mini" type="button" title="\u0627\u0631\u0641\u0642 \u0635\u0648\u0631\u0629 \u0623\u0648 \u0645\u0644\u0641">\U0001F4CE</button>
+  <button id="rec" class="mini" type="button" title="\u0633\u062c\u0644 \u0635\u0648\u062a">\U0001F3A4</button>
   <textarea id="t" rows="1" placeholder="\u0627\u0643\u062a\u0628..." autocomplete="off"></textarea>
   <button id="b" type="submit">\u0625\u0631\u0633\u0627\u0644</button>
 </form>
+<input id="file" type="file" accept="image/*,application/pdf,audio/*,.txt,.csv,.docx,.xlsx,.json,.md" style="display:none">
+<input id="mic" type="file" accept="audio/*" capture="microphone" style="display:none">
 <script>
 (function () {
   var log = document.getElementById('log'), form = document.getElementById('f');
@@ -91,13 +99,108 @@ PAGE = """<!DOCTYPE html>
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
   });
 
+  var pick = document.getElementById('pick'), rec = document.getElementById('rec');
+  var fileInput = document.getElementById('file'), micInput = document.getElementById('mic');
+  var pending = [];
+
+  // One upload at a time, progress shown in the chat itself, and a plain Arabic
+  // sentence when it fails - never a silent nothing.
+  function upload(blob, name, label) {
+    var chip = add('\u23F3 ' + label, 'it');
+    return new Promise(function (resolve) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(name || 'file'));
+      xhr.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+      if (KEY) xhr.setRequestHeader('X-Sanad-Key', KEY);
+      xhr.upload.onprogress = function (e) {
+        if (e.lengthComputable) {
+          chip.textContent = '\u23F3 ' + label + ' ' + Math.round(e.loaded / e.total * 100) + '%';
+        }
+      };
+      xhr.onload = function () {
+        var data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (err) {}
+        if (xhr.status === 200 && data.path) {
+          chip.className = 'msg it';
+          chip.textContent = '\U0001F4CE ' + label;
+          return resolve(data.path);
+        }
+        chip.className = 'msg err';
+        if (xhr.status === 401) chip.textContent = '\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0645\u0634 \u0645\u0638\u0628\u0648\u0637.';
+        else if (data.error) chip.textContent = '\u0645\u0634 \u0639\u0627\u0631\u0641 \u0623\u0631\u0641\u0639 \u0627\u0644\u0645\u0644\u0641: ' + data.error;
+        else chip.textContent = '\u0645\u0634 \u0639\u0627\u0631\u0641 \u0623\u0631\u0641\u0639 \u0627\u0644\u0645\u0644\u0641 (' + xhr.status + ')';
+        resolve(null);
+      };
+      xhr.onerror = function () {
+        chip.className = 'msg err';
+        chip.textContent = '\u0627\u0644\u0631\u0641\u0639 \u0641\u0634\u0644\u060c \u062c\u0631\u0628 \u062a\u0627\u0646\u064a';
+        resolve(null);
+      };
+      xhr.send(blob);
+    });
+  }
+
+  pick.addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () {
+    var f = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    if (!f) return;
+    upload(f, f.name || 'file', f.name || '\u0645\u0644\u0641').then(function (p) {
+      if (p) pending.push(p);
+    });
+  });
+
+  var recorder = null, chunks = [], recording = false;
+  rec.addEventListener('click', function () {
+    if (recording) {
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      micInput.click();  // old browser: let the phone's own recorder app do it
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      chunks = [];
+      recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = function () {
+        recording = false;
+        rec.textContent = '\U0001F3A4';
+        rec.className = 'mini';
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        var type = (chunks[0] && chunks[0].type) || 'audio/webm';
+        var ext = type.indexOf('mp4') >= 0 ? '.m4a' : '.webm';
+        upload(new Blob(chunks, { type: type }), 'voice' + ext, '\u0641\u0648\u064a\u0633 \u0646\u0648\u062a').then(function (p) {
+          if (p) pending.push(p);
+        });
+      };
+      recorder.start();
+      recording = true;
+      rec.textContent = '\u23F9';
+      rec.className = 'mini on';
+    }).catch(function () {
+      micInput.click();
+    });
+  });
+  micInput.addEventListener('change', function () {
+    var f = micInput.files && micInput.files[0];
+    micInput.value = '';
+    if (!f) return;
+    upload(f, f.name || 'voice.m4a', '\u0641\u0648\u064a\u0633 \u0646\u0648\u062a').then(function (p) {
+      if (p) pending.push(p);
+    });
+  });
+
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var text = input.value.trim();
-    if (!text) return;
+    if (!text && !pending.length) return;
+    var sent = pending.slice();
     input.value = '';
     input.style.height = 'auto';
-    add(text, 'me');
+    if (text) add(text, 'me');
     button.disabled = true;
     var thinking = add('...', 'it');
     var headers = { 'Content-Type': 'application/json' };
@@ -106,13 +209,14 @@ PAGE = """<!DOCTYPE html>
       method: 'POST',
       headers: headers,
       credentials: 'same-origin',
-      body: JSON.stringify({ message: text })
+      body: JSON.stringify({ message: text, files: sent })
     }).then(function (r) {
       if (r.status === 401) throw new Error('\u0627\u0644\u0645\u0641\u062a\u0627\u062d \u0645\u0634 \u0645\u0638\u0628\u0648\u0637. \u0627\u0641\u062a\u062d \u0627\u0644\u0635\u0641\u062d\u0629 \u0645\u0646 \u0627\u0644\u062a\u0637\u0628\u064a\u0642.');
       if (r.status === 429) throw new Error('\u0627\u0633\u062a\u0646\u0649 \u0634\u0648\u064a\u0629\u060c \u0641\u064a \u0631\u0633\u0627\u064a\u0644 \u0643\u062a\u064a\u0631.');
       if (!r.ok) throw new Error('\u062d\u0635\u0644\u062a \u0645\u0634\u0643\u0644\u0629 (' + r.status + ')');
       return r.json();
     }).then(function (data) {
+      pending = [];
       return waitForReply(data.id, thinking);
     }).catch(function (err) {
       thinking.className = 'msg err';
@@ -257,7 +361,7 @@ class Jobs:
                     self._jobs[job_id] = result
 
 
-def _make_handler(respond, status: str, token: str, agent_name: str):
+def _make_handler(respond, status: str, token: str, agent_name: str, attach=None):
     line = f"{agent_name} is up ({status})" if status else f"{agent_name} is running"
     limiter = RateLimiter()
     jobs = Jobs(respond)
@@ -348,10 +452,11 @@ def _make_handler(respond, status: str, token: str, agent_name: str):
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = 0
-            if length < 0 or length > MAX_BODY:
+            limit = MAX_UPLOAD if path == "/api/upload" else MAX_BODY
+            if length < 0 or length > limit:
                 return self._text(413, json.dumps({"error": "too large"}), "application/json")
             body = self.rfile.read(length) if length else b""
-            if path != "/api/message":
+            if path not in ("/api/message", "/api/upload"):
                 return self._text(404, "not found\n")
             query = parse_qs(parsed.query)
             given = self._given_key(query)
@@ -359,6 +464,35 @@ def _make_handler(respond, status: str, token: str, agent_name: str):
                 return self._text(401, json.dumps({"error": "unauthorized"}), "application/json")
             if not limiter.allow(given):
                 return self._text(429, json.dumps({"error": "rate limited"}), "application/json")
+
+            if path == "/api/upload":
+                if attach is None:
+                    return self._text(
+                        503,
+                        json.dumps({"error": "uploads are off"}, ensure_ascii=False),
+                        "application/json",
+                    )
+                if not body:
+                    return self._text(400, json.dumps({"error": "empty file"}), "application/json")
+                raw_name = unquote(self.headers.get("X-File-Name") or "upload")
+                try:
+                    saved = attach.save_upload(body, raw_name)  # type: ignore[attr-defined]
+                    description = attach.describe(saved)  # type: ignore[attr-defined]
+                except Exception as exc:  # a bad file is a sentence, not a stack trace
+                    return self._text(
+                        400,
+                        json.dumps({"error": str(exc)[:200]}, ensure_ascii=False),
+                        "application/json",
+                    )
+                return self._text(
+                    200,
+                    json.dumps(
+                        {"path": str(saved), "name": saved.name, "description": description},
+                        ensure_ascii=False,
+                    ),
+                    "application/json",
+                )
+
             if not body:
                 return self._text(400, json.dumps({"error": "bad length"}), "application/json")
             try:
@@ -366,8 +500,23 @@ def _make_handler(respond, status: str, token: str, agent_name: str):
                 message = str(payload.get("message") or "").strip()
             except Exception:
                 return self._text(400, json.dumps({"error": "bad json"}), "application/json")
-            if not message:
+            files = payload.get("files") or []
+            if not isinstance(files, list):
+                files = []
+            files = [str(item) for item in files[:6] if str(item).strip()]
+            if not message and not files:
                 return self._text(400, json.dumps({"error": "empty message"}), "application/json")
+            if files and attach is not None:
+                described = []
+                for item in files:
+                    if not attach.owns(item):  # type: ignore[attr-defined]
+                        described.append(f"(unknown file: {item})")
+                        continue
+                    try:
+                        described.append(attach.describe(item))  # type: ignore[attr-defined]
+                    except Exception as exc:
+                        described.append(f"(could not read {item}: {exc})")
+                message = (message + "\n\n" + "\n\n".join(described)).strip()
             if len(message) > MAX_MESSAGE:
                 message = message[:MAX_MESSAGE]
             job_id = jobs.submit(message)
@@ -384,10 +533,11 @@ def start_web_chat(
     status: str = "",
     token: str = "",
     agent_name: str = "Sanad",
+    attach=None,
 ) -> ThreadingHTTPServer:
     """Serve the chat page, the manifest and /api/message on `port`."""
     server = ThreadingHTTPServer(
-        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name)
+        ("0.0.0.0", int(port)), _make_handler(respond, status, token, agent_name, attach)
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

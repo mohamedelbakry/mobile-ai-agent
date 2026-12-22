@@ -16,6 +16,8 @@ owner can act on.
 
 from __future__ import annotations
 
+import time
+import uuid
 from pathlib import Path
 
 import requests
@@ -23,6 +25,9 @@ import requests
 MAX_TEXT_CHARS = 12000
 MAX_BYTES = 20 * 1024 * 1024  # Telegram's own bot download limit is 20 MB
 TRANSCRIBE_PATH = "/audio/transcriptions"
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".bmp"}
+AUDIO_SUFFIXES = {".ogg", ".m4a", ".mp3", ".wav", ".opus", ".webm", ".aac", ".amr", ".3gp"}
+TEXT_SUFFIXES = {".txt", ".csv", ".md", ".json", ".log", ".py", ".js", ".html", ".xml", ".yml", ".yaml"}
 
 
 class AttachmentError(Exception):
@@ -118,6 +123,59 @@ class Attachments:
             raise AttachmentError("the transcription came back empty")
         return text
 
+    # --------------------------------------------------------- web uploads
+    def save_upload(self, data: bytes, name: str = "") -> Path:
+        """Keep bytes uploaded from the chat page, under the attachments folder."""
+        if not data:
+            raise AttachmentError("the file arrived empty")
+        stamp = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
+        clean = safe_name(name or "upload", "upload")
+        target = self.dir / f"{stamp}-{clean}"
+        target.write_bytes(data)
+        return target
+
+    def owns(self, path) -> bool:
+        """True only for a file this object wrote, so a path from the page is safe."""
+        try:
+            return Path(path).resolve().parent == self.dir.resolve()
+        except OSError:
+            return False
+
+    def describe(self, path, kind: str = "", caption: str = "") -> str:
+        """The same prompt Telegram attachments produce, for a file already on disk."""
+        target = Path(path)
+        suffix = target.suffix.lower()
+        if not kind:
+            if suffix in IMAGE_SUFFIXES:
+                kind = "image"
+            elif suffix in AUDIO_SUFFIXES:
+                kind = "voice note"
+            else:
+                kind = "file"
+        head = f"The owner sent a {kind or 'file'}: {target.name} (saved at {target})."
+        try:
+            if suffix == ".pdf":
+                body = "Extracted text:\n" + self.pdf_text(target)
+            elif kind in ("voice note", "audio") or suffix in AUDIO_SUFFIXES:
+                body = "Transcription:\n" + self.transcribe(target)
+            elif kind == "image" or suffix in IMAGE_SUFFIXES:
+                body = (
+                    "It is an image. Call look_at_image with this path to see it, then answer "
+                    "and ask what to do with it. The file is on disk if a tool can be pointed at it."
+                )
+            elif suffix in TEXT_SUFFIXES:
+                body = "Its text:\n" + target.read_text(errors="replace")[:MAX_TEXT_CHARS]
+            else:
+                body = f"I do not know how to read {suffix or 'that file type'} yet."
+        except AttachmentError as exc:
+            body = f"I could not read it: {exc}"
+        except OSError as exc:
+            body = f"I could not open it: {type(exc).__name__}"
+        prompt = f"{head}\n{body}"
+        if caption:
+            prompt += f"\n\nThe owner's message with it: {caption}"
+        return prompt
+
     # ------------------------------------------------------------- routing
     def handle(self, message: dict) -> str:
         """Turn one Telegram message with a file into a prompt for the agent."""
@@ -149,24 +207,4 @@ class Attachments:
         except AttachmentError as exc:
             return f"The owner sent a {kind or 'file'} but I could not fetch it: {exc}"
 
-        suffix = path.suffix.lower()
-        head = f"The owner sent a {kind or 'file'}: {path.name} (saved at {path})."
-        try:
-            if suffix == ".pdf":
-                body = "Extracted text:\n" + self.pdf_text(path)
-            elif kind in ("voice note", "audio") or suffix in (".ogg", ".m4a", ".mp3", ".wav", ".opus"):
-                body = "Transcription:\n" + self.transcribe(path)
-            elif kind == "image" or suffix in (".jpg", ".jpeg", ".png", ".webp"):
-                body = (
-                    "It is an image. Call look_at_image with this path to see it, then answer "
-                    "and ask what to do with it. The file is on disk if a tool can be pointed at it."
-                )
-            else:
-                body = f"I do not know how to read {suffix or 'that file type'} yet."
-        except AttachmentError as exc:
-            body = f"I could not read it: {exc}"
-
-        prompt = f"{head}\n{body}"
-        if caption:
-            prompt += f"\n\nThe owner's message with it: {caption}"
-        return prompt
+        return self.describe(path, kind, caption)
