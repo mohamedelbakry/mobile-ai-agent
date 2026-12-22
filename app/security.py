@@ -78,11 +78,14 @@ def port_scan(host: str, ports: str = "22,80,443,8080,8443", allowed_extra: str 
         raise SecurityError("no valid ports given")
     open_ports: list[int] = []
     closed = 0
+    timed_out = 0
     started = time.time()
     for port in wanted:
         try:
             with socket.create_connection((target, port), timeout=1.5):
                 open_ports.append(port)
+        except socket.timeout:
+            timed_out += 1
         except OSError:
             closed += 1
     elapsed = round(time.time() - started, 1)
@@ -92,7 +95,14 @@ def port_scan(host: str, ports: str = "22,80,443,8080,8443", allowed_extra: str 
             f"{target}: open {len(open_ports)} of {len(wanted)} ports checked "
             f"({detail}); {closed} closed or filtered; {elapsed}s"
         )
-    return f"{target}: no open ports among {len(wanted)} checked ({elapsed}s)"
+    note = ""
+    if timed_out == len(wanted):
+        note = (
+            " Every port timed out rather than refusing, which usually means this "
+            "network blocks outbound connections to that host, not that the host is "
+            "closed. Worth checking with http_fetch before drawing a conclusion."
+        )
+    return f"{target}: no open ports among {len(wanted)} checked ({elapsed}s).{note}"
 
 
 def cve_lookup(query: str, limit: int = 5, timeout: int = TIMEOUT) -> str:
@@ -102,7 +112,7 @@ def cve_lookup(query: str, limit: int = 5, timeout: int = TIMEOUT) -> str:
     try:
         reply = requests.get(
             NVD_API,
-            params={"keywordSearch": term, "resultsPerPage": max(1, min(int(limit), MAX_CVE))},
+            params={"keywordSearch": term, "resultsPerPage": 50},
             headers={"User-Agent": "sanad-agent/1.0"},
             timeout=timeout,
         )
@@ -119,8 +129,18 @@ def cve_lookup(query: str, limit: int = 5, timeout: int = TIMEOUT) -> str:
     items = data.get("vulnerabilities") or []
     if not items:
         return f"no CVEs found for {term}"
-    lines = [f"{data.get('totalResults', len(items))} CVEs mention {term}; newest {len(items)}:"]
-    for item in items[: max(1, min(int(limit), MAX_CVE))]:
+    # The API answers oldest first; the newest ones are what matter.
+    items = sorted(
+        items,
+        key=lambda item: (item.get("cve") or {}).get("published") or "",
+        reverse=True,
+    )
+    wanted = max(1, min(int(limit), MAX_CVE))
+    lines = [
+        f"{data.get('totalResults', len(items))} CVEs mention {term}; "
+        f"the newest {min(wanted, len(items))}:"
+    ]
+    for item in items[:wanted]:
         cve = (item.get("cve") or {})
         ident = cve.get("id") or "?"
         published = (cve.get("published") or "")[:10]
