@@ -611,7 +611,7 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
             if length < 0 or length > limit:
                 return self._text(413, json.dumps({"error": "too large"}), "application/json")
             body = self.rfile.read(length) if length else b""
-            if path not in ("/api/message", "/api/upload", "/api/approve"):
+            if path not in ("/api/message", "/api/upload", "/api/approve", "/api/revoke"):
                 return self._text(404, "not found\n")
             query = parse_qs(parsed.query)
             given = self._given_key(query)
@@ -655,6 +655,20 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                         ensure_ascii=False,
                     ),
                     "application/json",
+                )
+
+            if path == "/api/revoke":
+                if devices is None:
+                    return self._text(503, json.dumps({"error": "enrollment is off"}), "application/json")
+                if not key_matches(given, token):
+                    return self._text(401, json.dumps({"error": "unauthorized"}), "application/json")
+                try:
+                    payload = json.loads(body.decode("utf-8", "replace"))
+                except Exception:
+                    return self._text(400, json.dumps({"error": "bad json"}), "application/json")
+                result = devices.revoke(payload.get("device_id"))
+                return self._text(
+                    200 if result.get("ok") else 400, json.dumps(result), "application/json"
                 )
 
             if path == "/api/approve":

@@ -258,6 +258,24 @@ class EnrollmentTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             self.assertEqual(e.code, 401)
 
+    def test_the_master_key_can_revoke_a_device(self):
+        started = json.loads(self.get("/api/enroll/new")[1])
+        self.devices.approve(started["code"])
+        _, _, headers = self.get(f"/api/enroll?id={started['id']}")
+        token = headers["Set-Cookie"].split(";")[0].split("=", 1)[1]
+        device_id = self.devices.devices()[-1]["id"]
+        body = json.dumps({"device_id": device_id}).encode()
+        req = urllib.request.Request(
+            f"{self.base}/api/revoke?k={TOKEN}",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            self.assertTrue(json.loads(r.read().decode())["ok"])
+        _, body, _ = self.get("/chat", cookie=f"sanad_key={token}")
+        self.assertNotIn('id="t"', body, "the revoked device is out")
+
     def test_a_bad_code_approves_nothing(self):
         result = self.devices.approve("000000")
         self.assertFalse(result["ok"])
