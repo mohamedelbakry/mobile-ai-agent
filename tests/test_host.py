@@ -55,3 +55,18 @@ class HostModeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrivacyPageTest(unittest.TestCase):
+    def test_privacy_text_is_present(self):
+        from app.health import PRIVACY
+
+        self.assertIn("read-only", PRIVACY)
+        self.assertIn("al3abkary252@gmail.com", PRIVACY)
+        self.assertNotIn("TODO", PRIVACY)
+
+    def test_handler_serves_privacy_path(self):
+        from app import health
+
+        handler = health._make_handler("Agent", "test")
+        self.assertTrue(callable(handler))

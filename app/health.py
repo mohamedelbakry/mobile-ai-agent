@@ -18,6 +18,23 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import requests
 
 
+PRIVACY = """Privacy policy
+This service is a private assistant run for one owner. It is not offered to the public.
+
+What it reads: only the accounts the owner connects, with the owner's consent, and
+only the scopes granted at that time (currently Gmail, read-only).
+
+Where data goes: nowhere but the owner. The owner's messages and notes are kept in
+the owner's own private database and on this host. Nothing is sold, shared or used
+for advertising.
+
+What it never does: send, delete or change anything in the owner's accounts without
+the owner asking.
+
+Contact: al3abkary252@gmail.com
+"""
+
+
 def _make_handler(agent_name: str, status: str):
     line = agent_name + " is running"
     if status:
@@ -25,6 +42,15 @@ def _make_handler(agent_name: str, status: str):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 (http.server naming)
+            path = (self.path or "/").split("?")[0].rstrip("/") or "/"
+            if path == "/privacy":
+                body = PRIVACY.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             body = (line + "\n").encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
