@@ -26,6 +26,10 @@ class WebChatTest(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
+    def get_json(self, path):
+        status, body, _ = self.get(path)
+        return status, json.loads(body)
+
     def get(self, path, headers=None):
         req = urllib.request.Request(self.base + path, headers=headers or {})
         try:
@@ -92,10 +96,25 @@ class WebChatTest(unittest.TestCase):
         self.assertEqual(status, 401)
 
     def test_message_with_key_reaches_the_agent(self):
+        import time
+
         status, data = self.post({"message": "hello"}, {"X-Sanad-Key": TOKEN})
-        self.assertEqual(status, 200)
-        self.assertEqual(data["reply"], "echo: hello")
+        self.assertEqual(status, 202)
+        job_id = data["id"]
+        self.assertTrue(job_id)
+        for _ in range(50):
+            code, job = self.get_json(f"/api/reply?id={job_id}")
+            if job.get("status") != "pending":
+                break
+            time.sleep(0.05)
+        self.assertEqual(code, 200)
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["reply"], "echo: hello")
         self.assertIn(("web", "hello"), self.replies)
+
+    def test_unknown_job_is_404(self):
+        status, _ = self.get_json("/api/reply?id=nope")
+        self.assertEqual(status, 404)
 
     def test_empty_message_is_400(self):
         status, _ = self.post({"message": "   "}, {"X-Sanad-Key": TOKEN})
@@ -152,8 +171,8 @@ class KeepAliveTest(unittest.TestCase):
                          headers={"Content-Type": "application/json", "X-Sanad-Key": TOKEN})
             second = conn.getresponse()
             body = second.read().decode()
-            self.assertEqual(second.status, 200)
-            self.assertIn("echo: two", body)
+            self.assertEqual(second.status, 202)
+            self.assertIn("id", body)
             conn.close()
         finally:
             server.shutdown()

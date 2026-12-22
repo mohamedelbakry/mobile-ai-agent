@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import hmac
 import json
+import queue
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -111,7 +113,7 @@ PAGE = """<!DOCTYPE html>
       if (!r.ok) throw new Error('\u062d\u0635\u0644\u062a \u0645\u0634\u0643\u0644\u0629 (' + r.status + ')');
       return r.json();
     }).then(function (data) {
-      thinking.textContent = data.reply || '(\u0645\u0641\u064a\u0634 \u0631\u062f)';
+      return waitForReply(data.id, thinking);
     }).catch(function (err) {
       thinking.className = 'msg err';
       thinking.textContent = err.message;
@@ -120,6 +122,38 @@ PAGE = """<!DOCTYPE html>
       input.focus();
     });
   });
+
+  // The server answers at once and the work continues behind it, so a long
+  // task cannot hit the host's proxy timeout.
+  function waitForReply(id, bubble) {
+    var waited = 0;
+    return new Promise(function (resolve) {
+      function tick() {
+        fetch('/api/reply?id=' + encodeURIComponent(id), { credentials: 'same-origin' })
+          .then(function (r) { return r.json(); })
+          .then(function (job) {
+            if (job.status === 'done') {
+              bubble.textContent = job.reply || '(\u0645\u0641\u064a\u0634 \u0631\u062f)';
+              return resolve();
+            }
+            if (job.status === 'error') {
+              bubble.className = 'msg err';
+              bubble.textContent = '\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u062a\u0646\u0641\u064a\u0630: ' + (job.error || '');
+              return resolve();
+            }
+            waited += 1500;
+            if (waited > 600000) {
+              bubble.className = 'msg err';
+              bubble.textContent = '\u0627\u0644\u0631\u062f \u0628\u064a\u0623\u062e\u062f \u0648\u0642\u062a \u0637\u0648\u064a\u0644';
+              return resolve();
+            }
+            setTimeout(tick, 1500);
+          })
+          .catch(function () { setTimeout(tick, 2500); });
+      }
+      setTimeout(tick, 800);
+    });
+  }
 })();
 </script>
 </body>
@@ -175,9 +209,58 @@ def key_matches(given: str, expected: str) -> bool:
     return hmac.compare_digest(str(given or ""), str(expected))
 
 
+class Jobs:
+    """One worker, a queue, and a place to read the answer when it is ready.
+
+    A chat request must not hold the HTTP connection open for a whole tool
+    chain: the free host's proxy gives up long before a chart plus a vision call
+    finishes. So POST hands back an id immediately and the page polls for the
+    reply. One worker on purpose - two charts rendering at once on a small
+    instance is how the process gets killed.
+    """
+
+    def __init__(self, respond, keep: int = 200) -> None:
+        self.respond = respond
+        self.keep = max(10, int(keep))
+        self._jobs = {}
+        self._order = deque()
+        self._lock = threading.Lock()
+        self._queue = queue.Queue()
+        self._worker = threading.Thread(target=self._run, daemon=True)
+        self._worker.start()
+
+    def submit(self, message: str) -> str:
+        job_id = uuid.uuid4().hex[:16]
+        with self._lock:
+            self._jobs[job_id] = {"status": "pending", "reply": "", "error": ""}
+            self._order.append(job_id)
+            while len(self._order) > self.keep:
+                self._jobs.pop(self._order.popleft(), None)
+        self._queue.put((job_id, message))
+        return job_id
+
+    def get(self, job_id: str):
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return dict(job) if job else None
+
+    def _run(self) -> None:
+        while True:
+            job_id, message = self._queue.get()
+            try:
+                reply = self.respond("web", message)
+                result = {"status": "done", "reply": reply or "", "error": ""}
+            except Exception as exc:
+                result = {"status": "error", "reply": "", "error": type(exc).__name__}
+            with self._lock:
+                if job_id in self._jobs:
+                    self._jobs[job_id] = result
+
+
 def _make_handler(respond, status: str, token: str, agent_name: str):
     line = f"{agent_name} is up ({status})" if status else f"{agent_name} is running"
     limiter = RateLimiter()
+    jobs = Jobs(respond)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "sanad"
@@ -224,6 +307,13 @@ def _make_handler(respond, status: str, token: str, agent_name: str):
             path = parsed.path.rstrip("/") or "/"
             query = parse_qs(parsed.query)
 
+            if path == "/api/reply":
+                job = jobs.get((query.get("id", [""])[0] or "").strip())
+                if job is None:
+                    return self._text(404, json.dumps({"error": "no such job"}),
+                                      "application/json")
+                return self._text(200, json.dumps(job, ensure_ascii=False),
+                                  "application/json")
             if path == "/health":
                 return self._text(200, line + "\n")
             if path == "/privacy":
@@ -280,16 +370,9 @@ def _make_handler(respond, status: str, token: str, agent_name: str):
                 return self._text(400, json.dumps({"error": "empty message"}), "application/json")
             if len(message) > MAX_MESSAGE:
                 message = message[:MAX_MESSAGE]
-            try:
-                reply = respond("web", message)
-            except Exception as exc:
-                return self._text(
-                    500,
-                    json.dumps({"error": f"agent failed: {type(exc).__name__}"}),
-                    "application/json",
-                )
+            job_id = jobs.submit(message)
             return self._text(
-                200, json.dumps({"reply": reply or ""}, ensure_ascii=False), "application/json"
+                202, json.dumps({"id": job_id, "status": "pending"}), "application/json"
             )
 
     return Handler
