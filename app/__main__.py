@@ -20,6 +20,7 @@ from .files_tool import Outbox, add_delivery_tool, add_file_tools
 from .github_tool import add_github_tools
 from .gmail_tool import add_gmail_tools, probe as gmail_probe
 from .health import start_health_server, start_self_ping
+from .market import add_market_tools
 from .memory import Memory, add_memory_tools
 from .schedules import ScheduleStore, Scheduler, add_schedule_tools
 from .store import open_db
@@ -49,6 +50,7 @@ def build(settings: Settings) -> Agent:
     outbox = Outbox()
     add_file_tools(tools, workspace)
     add_delivery_tool(tools, workspace, outbox)
+    add_market_tools(tools, workspace)
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
     if settings.browserless_api_key:
