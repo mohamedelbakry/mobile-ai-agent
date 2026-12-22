@@ -24,6 +24,7 @@ class WebChatTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.server.server_close()
 
     def get(self, path, headers=None):
         req = urllib.request.Request(self.base + path, headers=headers or {})
@@ -130,3 +131,30 @@ class RateLimitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeepAliveTest(unittest.TestCase):
+    """A 401 must not leave the body on the socket and corrupt the next request."""
+
+    def test_bad_key_then_good_key_on_one_connection(self):
+        import http.client
+
+        server = start_web_chat(0, lambda k, m: f"echo: {m}", "t", TOKEN, "Sanad")
+        port = server.server_address[1]
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("POST", "/api/message", body='{"message":"one"}',
+                         headers={"Content-Type": "application/json", "X-Sanad-Key": "wrong"})
+            first = conn.getresponse()
+            first.read()
+            self.assertEqual(first.status, 401)
+            conn.request("POST", "/api/message", body='{"message":"two"}',
+                         headers={"Content-Type": "application/json", "X-Sanad-Key": TOKEN})
+            second = conn.getresponse()
+            body = second.read().decode()
+            self.assertEqual(second.status, 200)
+            self.assertIn("echo: two", body)
+            conn.close()
+        finally:
+            server.shutdown()
+            server.server_close()

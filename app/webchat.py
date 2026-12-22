@@ -252,6 +252,15 @@ def _make_handler(respond, status: str, token: str, agent_name: str):
         def do_POST(self) -> None:  # noqa: N802
             parsed = urlparse(self.path or "/")
             path = parsed.path.rstrip("/") or "/"
+            # Read the body before any early return: an unread body on a
+            # keep-alive connection corrupts the next request on the socket.
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length < 0 or length > MAX_BODY:
+                return self._text(413, json.dumps({"error": "too large"}), "application/json")
+            body = self.rfile.read(length) if length else b""
             if path != "/api/message":
                 return self._text(404, "not found\n")
             query = parse_qs(parsed.query)
@@ -260,14 +269,10 @@ def _make_handler(respond, status: str, token: str, agent_name: str):
                 return self._text(401, json.dumps({"error": "unauthorized"}), "application/json")
             if not limiter.allow(given):
                 return self._text(429, json.dumps({"error": "rate limited"}), "application/json")
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                length = 0
-            if length <= 0 or length > MAX_BODY:
+            if not body:
                 return self._text(400, json.dumps({"error": "bad length"}), "application/json")
             try:
-                payload = json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+                payload = json.loads(body.decode("utf-8", "replace"))
                 message = str(payload.get("message") or "").strip()
             except Exception:
                 return self._text(400, json.dumps({"error": "bad json"}), "application/json")
