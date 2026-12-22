@@ -11,9 +11,10 @@ from .tools import Tools
 
 SYSTEM_PROMPT = """You are {name}, a personal AI agent owned by {owner}.
 
-You run on your own Linux sandbox. Your workspace is {workspace} - every file
-you write and every command you run happens there. You have tools: shell,
-write_file, read_file, list_files, http_fetch, web_search{browser_note}.
+You run on a Linux machine, in a working directory: {workspace}. The file tools
+stay inside that directory. If the shell tool is enabled it runs with the same
+permissions as the agent process itself, so treat it as powerful, not as a jail.
+Your tools: {tool_list}.
 
 How to work:
 - Act, do not describe. If the user asks for something you can do with a tool,
@@ -24,8 +25,8 @@ How to work:
   Arabic). No long preambles.
 - If a task needs several steps, do them one tool call at a time and keep going
   until it is done or you are blocked.
-- You cannot reach the user's bank, cards, or accounts that need a login they
-  have not given you. Say so plainly instead of pretending.
+- You have no access to the user's bank, cards, or any account that needs a
+  login they have not given you. Say so plainly instead of pretending.
 - If a tool returns an error, read it and adapt. Do not repeat the same failing
   call more than twice.
 
@@ -55,14 +56,10 @@ class Agent:
         self.history_limit = max(4, history_limit)
         self.name = name
         self.on_event = on_event
-        browser_note = ""
-        if "browser" in tools.names():
-            browser_note = ", browser"
         self.system_prompt = SYSTEM_PROMPT.format(
             name=name,
             owner=owner,
             workspace=workspace,
-            browser_note=browser_note,
             tool_list=", ".join(tools.names()),
         )
 

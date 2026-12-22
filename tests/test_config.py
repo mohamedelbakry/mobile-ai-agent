@@ -45,6 +45,21 @@ class ConfigTests(unittest.TestCase):
         settings = Settings.from_env({"TELEGRAM_ALLOWED_USER_IDS": "111, 222 333"})
         self.assertEqual(settings.allowed_user_ids, frozenset({111, 222, 333}))
 
+    def test_shell_is_off_by_default(self):
+        self.assertFalse(Settings.from_env({}).enable_shell)
+        self.assertTrue(Settings.from_env({"ENABLE_SHELL": "true"}).enable_shell)
+
+    def test_owner_id_parsing(self):
+        self.assertIsNone(Settings.from_env({}).owner_id)
+        self.assertEqual(Settings.from_env({"TELEGRAM_OWNER_ID": "123456"}).owner_id, 123456)
+        self.assertIsNone(Settings.from_env({"TELEGRAM_OWNER_ID": "abc"}).owner_id)
+
+    def test_telegram_fails_closed_without_owner(self):
+        problems = Settings.from_env({"TELEGRAM_BOT_TOKEN": "t"}).telegram_problems()
+        self.assertTrue(any("TELEGRAM_OWNER_ID" in p for p in problems))
+        ok = Settings.from_env({"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_OWNER_ID": "5"})
+        self.assertEqual(ok.telegram_problems(), [])
+
     def test_paths_and_limits(self):
         settings = Settings.from_env({"DATA_DIR": "/srv/agent", "MAX_STEPS": "5", "SHELL_TIMEOUT": "9"})
         self.assertEqual(settings.max_steps, 5)

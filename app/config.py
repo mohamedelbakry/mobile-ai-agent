@@ -50,6 +50,23 @@ def _int(env: dict[str, str], key: str, default: int) -> int:
         return default
 
 
+def _bool(env: dict[str, str], key: str, default: bool) -> bool:
+    raw = (env.get(key) or "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
+def _optional_int(env: dict[str, str], key: str) -> int | None:
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
 def _ids(env: dict[str, str], key: str) -> frozenset[int]:
     raw = (env.get(key) or "").replace(",", " ").split()
     out = set()
@@ -92,7 +109,10 @@ class Settings:
     shell_timeout: int = 60
     history_limit: int = 40
     telegram_token: str = ""
+    owner_id: int | None = None
     allowed_user_ids: frozenset[int] = field(default_factory=frozenset)
+    enable_shell: bool = False
+    enable_browser: bool = True
     port: int | None = None
 
     @classmethod
@@ -135,7 +155,10 @@ class Settings:
             shell_timeout=_int(env, "SHELL_TIMEOUT", 60),
             history_limit=_int(env, "HISTORY_LIMIT", 40),
             telegram_token=(env.get("TELEGRAM_BOT_TOKEN") or "").strip(),
+            owner_id=_optional_int(env, "TELEGRAM_OWNER_ID"),
             allowed_user_ids=_ids(env, "TELEGRAM_ALLOWED_USER_IDS"),
+            enable_shell=_bool(env, "ENABLE_SHELL", False),
+            enable_browser=_bool(env, "ENABLE_BROWSER", True),
             port=int(port_raw) if port_raw.isdigit() else None,
         )
 
@@ -148,4 +171,16 @@ class Settings:
             issues.append("MODEL_NAME is empty")
         if self.provider not in NO_KEY_PROVIDERS and not self.api_key:
             issues.append(f"MODEL_API_KEY is empty (provider={self.provider} needs a key)")
+        return issues
+
+    def telegram_problems(self) -> list[str]:
+        """Why the Telegram bot may not start. It fails closed, never open."""
+        issues: list[str] = []
+        if not self.telegram_token:
+            issues.append("TELEGRAM_BOT_TOKEN is empty")
+        if self.owner_id is None:
+            issues.append(
+                "TELEGRAM_OWNER_ID is empty: the bot will not start without a known "
+                "owner. Send the bot a message once; it replies with your numeric id."
+            )
         return issues

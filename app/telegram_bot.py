@@ -1,23 +1,26 @@
 """Telegram front end: long polling, so it needs no public URL and no webhook.
 
-The bot is the phone interface: he messages it, it runs the agent loop, it
-answers in the same chat. Long polling means it works behind any NAT, on a free
-container, on a phone in Termux, or on a home machine.
+Authorization fails closed. The bot knows exactly one owner: the numeric id in
+TELEGRAM_OWNER_ID. With no owner id it refuses to start at all, and it never
+hands ownership to whoever happens to message it first. A stranger who finds the
+bot gets their own id back so the real owner can add it, and nothing else.
 """
 
 from __future__ import annotations
 
-import json
 import queue
 import threading
 import time
-from pathlib import Path
 from typing import Callable
 
 import requests
 
 MAX_MESSAGE = 4000  # Telegram's hard limit is 4096; leave room.
-TYPING_EVERY = 4.5
+STRANGER_REPLY = (
+    "⛔ This bot is private.\n\n"
+    "Your Telegram id is {user_id}. If you are the owner, put it in "
+    "TELEGRAM_OWNER_ID in .env and restart the bot."
+)
 
 
 def chunk_text(text: str, limit: int = MAX_MESSAGE) -> list[str]:
@@ -42,48 +45,26 @@ class TelegramBot:
         self,
         token: str,
         respond: Callable[[int, str], str],
-        data_dir: str | Path = "./data",
+        owner_id: int | None,
         allowed_user_ids: frozenset[int] | None = None,
         api_base: str = "https://api.telegram.org",
         poll_timeout: int = 30,
     ) -> None:
+        if not owner_id:
+            raise ValueError(
+                "TELEGRAM_OWNER_ID is required: the bot refuses to run without a known owner"
+            )
         self.token = token
         self.respond = respond
+        self.owner_id = int(owner_id)
+        self.allowed_user_ids = {self.owner_id} | {int(i) for i in (allowed_user_ids or ())}
         self.api_base = api_base.rstrip("/")
         self.poll_timeout = poll_timeout
-        self.data_dir = Path(data_dir)
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.owner_file = self.data_dir / "owner.json"
-        self.allowed_user_ids = set(allowed_user_ids or ())
-        self._load_owner()
         self._queue: queue.Queue = queue.Queue()
 
     # ------------------------------------------------------------------ owner
-    def _load_owner(self) -> None:
-        if self.allowed_user_ids or not self.owner_file.is_file():
-            return
-        try:
-            data = json.loads(self.owner_file.read_text(encoding="utf-8"))
-            ids = data.get("allowed_user_ids") or []
-            self.allowed_user_ids = {int(i) for i in ids}
-        except (ValueError, TypeError, OSError):
-            pass
-
-    def _save_owner(self) -> None:
-        try:
-            self.owner_file.write_text(
-                json.dumps({"allowed_user_ids": sorted(self.allowed_user_ids)}, indent=2),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
-
-    def is_allowed(self, user_id: int, chat_id: int) -> bool:
-        """Empty allowlist = bind to the first person who talks to the bot."""
-        if not self.allowed_user_ids:
-            self.allowed_user_ids.add(int(user_id))
-            self._save_owner()
-            return True
+    def is_allowed(self, user_id: int) -> bool:
+        """Only the configured owner (and anyone he explicitly adds) gets in."""
         return int(user_id) in self.allowed_user_ids
 
     # ------------------------------------------------------------------- api
@@ -125,12 +106,8 @@ class TelegramBot:
         if chat_id is None or user_id is None:
             return
 
-        if not self.is_allowed(user_id, chat_id):
-            self.send_message(
-                chat_id,
-                "⛔ This agent belongs to someone else. Your id: "
-                f"{user_id} (not allowed).",
-            )
+        if not self.is_allowed(user_id):
+            self.send_message(chat_id, STRANGER_REPLY.format(user_id=user_id))
             return
 
         text = (message.get("text") or "").strip()
@@ -142,8 +119,8 @@ class TelegramBot:
         if command in ("/start", "/help"):
             self.send_message(
                 chat_id,
-                "👋 أنا الأجنت بتاعك. ابعتلي أي طلب وأنا أنفذه في البيئة بتاعتي "
-                "(شل، ملفات، ويب).\n\n"
+                "👋 أنا الأجنت بتاعك. ابعتلي أي طلب وأنا أنفذه بالأدوات اللي عندي "
+                "(ملفات، ويب، وشل لو مفعّل).\n\n"
                 "/new مسح المحادثة\n"
                 "/whoami ايدي حسابك\n"
                 "/help المساعدة",
@@ -194,7 +171,7 @@ class TelegramBot:
                 self._queue.put(update)
 
     def poll_once(self) -> int:
-        """One non-blocking-ish poll, used by the smoke test."""
+        """One poll, handled inline, used by the tests."""
         updates = self.get_updates(None)
         for update in updates:
             self.handle_update(update)

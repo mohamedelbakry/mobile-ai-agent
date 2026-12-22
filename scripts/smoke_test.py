@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import Settings, load_env_file  # noqa: E402
 from app.llm import LLM  # noqa: E402
 from app.agent import Agent  # noqa: E402
-from app.sandbox import Sandbox  # noqa: E402
+from app.workspace import Workspace  # noqa: E402
 from app.tools import build_tools  # noqa: E402
 
 
@@ -31,8 +31,8 @@ def main() -> int:
         return 2
 
     workspace = Path("data/smoke")
-    sandbox = Sandbox(workspace, shell_timeout=30)
-    tools = build_tools(sandbox)
+    workdir = Workspace(workspace, shell_timeout=30)
+    tools = build_tools(workdir, enable_shell=True)
     llm = LLM(
         settings.base_url,
         settings.model,
@@ -41,7 +41,7 @@ def main() -> int:
         chat_path=settings.chat_path,
         send_temperature=settings.send_temperature,
     )
-    agent = Agent(llm, tools, max_steps=6, workspace=str(sandbox.root))
+    agent = Agent(llm, tools, max_steps=6, workspace=str(workdir.root))
 
     print(f"model: {settings.model} @ {settings.base_url}{settings.chat_path}\n")
     answer = agent.run(

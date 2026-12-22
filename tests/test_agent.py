@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app.agent import Agent
 from app.llm import LLM, LLMError
-from app.sandbox import Sandbox
+from app.workspace import Workspace
 from app.sessions import RESET, SessionStore
 from app.tools import build_tools
 from tests.mock_model import MockModel, say, tool_call
@@ -13,8 +13,8 @@ from tests.mock_model import MockModel, say, tool_call
 class AgentLoopTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.sandbox = Sandbox(self.tmp.name, shell_timeout=10)
-        self.tools = build_tools(self.sandbox, enable_browser=False)
+        self.workspace = Workspace(self.tmp.name, shell_timeout=10)
+        self.tools = build_tools(self.workspace, enable_browser=False, enable_shell=True)
 
     def tearDown(self):
         self.tmp.cleanup()

@@ -5,7 +5,7 @@ import unittest
 
 from app.agent import Agent, parse_text_tool_call
 from app.llm import LLM
-from app.sandbox import Sandbox
+from app.workspace import Workspace
 from app.tools import build_tools
 from tests.mock_model import MockModel, say
 
@@ -13,8 +13,8 @@ from tests.mock_model import MockModel, say
 class TextProtocolTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.sandbox = Sandbox(self.tmp.name)
-        self.tools = build_tools(self.sandbox, enable_browser=False)
+        self.workspace = Workspace(self.tmp.name)
+        self.tools = build_tools(self.workspace, enable_browser=False, enable_shell=True)
 
     def tearDown(self):
         self.tmp.cleanup()

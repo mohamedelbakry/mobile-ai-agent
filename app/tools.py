@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 import requests
 
-from .sandbox import Sandbox, SandboxError
+from .workspace import Workspace, WorkspaceError
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -110,7 +110,7 @@ class Tools:
             return tool.handler(**arguments)
         except TypeError as exc:
             return f"error: bad arguments for {name}: {exc}"
-        except SandboxError as exc:
+        except WorkspaceError as exc:
             return f"error: {exc}"
         except Exception as exc:  # a tool must never kill the loop
             return f"error: {name} failed: {type(exc).__name__}: {exc}"
@@ -120,29 +120,39 @@ def _obj(props: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": props, "required": required}
 
 
-def build_tools(sandbox: Sandbox, enable_browser: bool = True) -> Tools:
-    """Wire the standard tool set to one sandbox."""
+def build_tools(
+    workspace: Workspace,
+    enable_browser: bool = True,
+    enable_shell: bool = False,
+) -> Tools:
+    """Wire the standard tool set to one working directory.
+
+    enable_shell is a real choice, not decoration: a shell command runs with the
+    same permissions as this process, so it can read anything the process can
+    read. Leave it off unless the agent runs inside a container or VM you are
+    willing to expose.
+    """
     tools = Tools()
 
-    tools.add(
-        Tool(
-            "shell",
-            "Run a shell command inside the workspace (Linux, /bin/sh). "
-            "Use it for anything: python, git, curl, package installs, scripts. "
-            "Returns the exit code plus stdout/stderr.",
-            _obj(
-                {
-                    "command": {"type": "string", "description": "The command to run"},
-                    "timeout": {
-                        "type": "integer",
-                        "description": f"Seconds before it is killed (default {sandbox.shell_timeout})",
+    if enable_shell:
+        tools.add(
+            Tool(
+                "shell",
+                "Run a shell command (Linux, /bin/sh) with the agent's own permissions. "
+                "Use it for python, git, curl, scripts. Returns exit code plus stdout/stderr.",
+                _obj(
+                    {
+                        "command": {"type": "string", "description": "The command to run"},
+                        "timeout": {
+                            "type": "integer",
+                            "description": f"Seconds before it is killed (default {workspace.shell_timeout})",
+                        },
                     },
-                },
-                ["command"],
-            ),
-            lambda command, timeout=None: sandbox.run(command, timeout),
+                    ["command"],
+                ),
+                lambda command, timeout=None: workspace.run(command, timeout),
+            )
         )
-    )
 
     tools.add(
         Tool(
@@ -155,7 +165,7 @@ def build_tools(sandbox: Sandbox, enable_browser: bool = True) -> Tools:
                 },
                 ["path", "content"],
             ),
-            lambda path, content: sandbox.write_text(path, content),
+            lambda path, content: workspace.write_text(path, content),
         )
     )
 
@@ -164,7 +174,7 @@ def build_tools(sandbox: Sandbox, enable_browser: bool = True) -> Tools:
             "read_file",
             "Read a text file from the workspace.",
             _obj({"path": {"type": "string", "description": "Path relative to the workspace"}}, ["path"]),
-            lambda path: sandbox.read_text(path),
+            lambda path: workspace.read_text(path),
         )
     )
 
@@ -176,7 +186,7 @@ def build_tools(sandbox: Sandbox, enable_browser: bool = True) -> Tools:
                 {"path": {"type": "string", "description": "Folder, default '.'"}},
                 [],
             ),
-            lambda path=".": sandbox.list_dir(path),
+            lambda path=".": workspace.list_dir(path),
         )
     )
 

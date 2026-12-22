@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 
-from app.sandbox import Sandbox
+from app.workspace import Workspace
 from app.tools import build_tools, html_to_text
 from tests.mock_model import MockWeb
 
@@ -9,8 +9,8 @@ from tests.mock_model import MockWeb
 class ToolTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.sandbox = Sandbox(self.tmp.name, shell_timeout=10)
-        self.tools = build_tools(self.sandbox, enable_browser=False)
+        self.workspace = Workspace(self.tmp.name, shell_timeout=10)
+        self.tools = build_tools(self.workspace, enable_browser=False, enable_shell=True)
         self.web = MockWeb()
         self.base = self.web.start()
 
@@ -38,6 +38,11 @@ class ToolTests(unittest.TestCase):
         self.assertIn("wrote", self.tools.call("write_file", {"path": "a.txt", "content": "hi"}))
         self.assertEqual(self.tools.call("read_file", {"path": "a.txt"}), "hi")
         self.assertIn("a.txt", self.tools.call("list_files", {}))
+
+    def test_shell_tool_is_off_by_default(self):
+        tools = build_tools(self.workspace, enable_browser=False)
+        self.assertNotIn("shell", tools.names())
+        self.assertIn("write_file", tools.names())
 
     def test_shell_tool(self):
         out = self.tools.call("shell", {"command": "echo hello-tool"})

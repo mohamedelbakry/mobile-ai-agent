@@ -3,7 +3,7 @@
   python -m app           # Telegram bot when TELEGRAM_BOT_TOKEN is set
   python -m app --cli     # force the terminal interface
   python -m app --check   # test the model key/model name and exit
-  python -m app --tools   # list the tools and exit
+  python -m app --tools   # list the enabled tools and exit
 """
 
 from __future__ import annotations
@@ -15,18 +15,22 @@ from .cli import print_event, run_cli
 from .config import Settings, load_env_file
 from .health import start_health_server
 from .llm import LLM, LLMError
-from .sandbox import Sandbox
 from .sessions import SessionStore
 from .telegram_bot import TelegramBot
 from .tools import build_tools
+from .workspace import Workspace
 
 AGENT_NAME = "Agent"
 OWNER = "Mohamed"
 
 
 def build(settings: Settings) -> Agent:
-    sandbox = Sandbox(settings.workspace_dir, shell_timeout=settings.shell_timeout)
-    tools = build_tools(sandbox)
+    workspace = Workspace(settings.workspace_dir, shell_timeout=settings.shell_timeout)
+    tools = build_tools(
+        workspace,
+        enable_browser=settings.enable_browser,
+        enable_shell=settings.enable_shell,
+    )
     llm = LLM(
         settings.base_url,
         settings.model,
@@ -42,7 +46,7 @@ def build(settings: Settings) -> Agent:
         history_limit=settings.history_limit,
         name=AGENT_NAME,
         owner=OWNER,
-        workspace=str(sandbox.root),
+        workspace=str(workspace.root),
         on_event=print_event,
     )
 
@@ -56,7 +60,15 @@ def check_model(settings: Settings) -> int:
     print(f"provider : {settings.provider}")
     print(f"model    : {settings.model}")
     print(f"endpoint : {settings.base_url}{settings.chat_path}")
-    llm = LLM(settings.base_url, settings.model, settings.api_key, retries=2)
+    llm = LLM(
+        settings.base_url,
+        settings.model,
+        settings.api_key,
+        retries=2,
+        native_tools=settings.native_tools,
+        chat_path=settings.chat_path,
+        send_temperature=settings.send_temperature,
+    )
     try:
         reply = llm.complete([{"role": "user", "content": "Reply with the single word: ready"}])
     except LLMError as exc:
@@ -81,16 +93,26 @@ def main(argv: list[str] | None = None) -> int:
     sessions = SessionStore(agent, max_sessions=50)
 
     if settings.telegram_token and "--cli" not in argv:
+        problems = settings.telegram_problems()
+        if problems:
+            for problem in problems:
+                print(f"✗ {problem}")
+            print("\nThe bot fails closed: it will not run without a known owner id.")
+            return 2
         if settings.port:
             start_health_server(settings.port, AGENT_NAME)
             print(f"health server on :{settings.port}", flush=True)
         bot = TelegramBot(
             token=settings.telegram_token,
             respond=sessions.respond,
-            data_dir=settings.data_dir,
+            owner_id=settings.owner_id,
             allowed_user_ids=settings.allowed_user_ids,
         )
-        print(f"{AGENT_NAME} is listening on Telegram ({settings.model}).", flush=True)
+        print(
+            f"{AGENT_NAME} is listening on Telegram for owner {settings.owner_id} "
+            f"({settings.model}, shell={'on' if settings.enable_shell else 'off'}).",
+            flush=True,
+        )
         try:
             bot.run_forever()
         except KeyboardInterrupt:

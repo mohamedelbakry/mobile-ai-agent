@@ -1,9 +1,15 @@
-"""The sandbox: one folder, and everything the agent does stays inside it.
+"""The agent's working directory.
 
-Two rules, both enforced here rather than asked for in the prompt:
-  * file paths are resolved against the workspace root and may not escape it;
-  * shell commands run with a cleaned environment, so the model's API key and
-    the bot token are never visible to a command the model writes.
+Two things happen here, and neither is a security boundary:
+
+  * file paths are resolved against one root and refused if they escape it, so
+    the file tools cannot wander off into the rest of the machine;
+  * shell commands run in that directory with a cleaned environment, so the
+    model's API key and the bot token are not visible to a command it writes.
+
+Confining paths and scrubbing the environment is not isolation. A shell command
+still runs as the same user as the agent, with that user's filesystem and
+network access. The only real boundary is the container or VM you run it in.
 """
 
 from __future__ import annotations
@@ -19,8 +25,8 @@ MAX_OUTPUT_CHARS = 8000
 PASS_THROUGH_ENV = ("PATH", "LANG", "LC_ALL", "TERM", "TZ", "SHELL", "USER")
 
 
-class SandboxError(Exception):
-    """Raised for a path or command that the sandbox refuses."""
+class WorkspaceError(Exception):
+    """Raised for a path or command the workspace refuses."""
 
 
 def _clip(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -30,7 +36,7 @@ def _clip(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return f"{text[:half]}\n...[clipped {len(text) - limit} chars]...\n{text[-half:]}"
 
 
-class Sandbox:
+class Workspace:
     def __init__(self, root: str | Path, shell_timeout: int = 60) -> None:
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -41,13 +47,13 @@ class Sandbox:
         """Turn a model-supplied path into a real path inside the workspace."""
         raw = str(path or "").strip()
         if not raw:
-            raise SandboxError("empty path")
+            raise WorkspaceError("empty path")
         candidate = Path(raw).expanduser()
         if not candidate.is_absolute():
             candidate = self.root / candidate
         resolved = candidate.resolve()
         if resolved != self.root and self.root not in resolved.parents:
-            raise SandboxError(
+            raise WorkspaceError(
                 f"refused: {path!r} is outside the workspace ({self.root}). "
                 "Use a path relative to the workspace."
             )
@@ -64,16 +70,16 @@ class Sandbox:
     def read_text(self, path: str, max_bytes: int = 200_000) -> str:
         target = self.resolve(path)
         if not target.exists():
-            raise SandboxError(f"no such file: {self.rel(target)}")
+            raise WorkspaceError(f"no such file: {self.rel(target)}")
         if target.is_dir():
-            raise SandboxError(f"{self.rel(target)} is a directory, use list_files")
+            raise WorkspaceError(f"{self.rel(target)} is a directory, use list_files")
         data = target.read_bytes()[:max_bytes]
         return data.decode("utf-8", errors="replace")
 
     def list_dir(self, path: str = ".") -> str:
         target = self.resolve(path)
         if not target.exists():
-            raise SandboxError(f"no such directory: {self.rel(target)}")
+            raise WorkspaceError(f"no such directory: {self.rel(target)}")
         if target.is_file():
             return f"{self.rel(target)} ({target.stat().st_size} bytes)"
         entries = sorted(target.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
@@ -103,9 +109,10 @@ class Sandbox:
         return env
 
     def run(self, command: str, timeout: int | None = None) -> str:
+        """Run a command as the agent's own user. Not isolated - see the module docstring."""
         cmd = str(command or "").strip()
         if not cmd:
-            raise SandboxError("empty command")
+            raise WorkspaceError("empty command")
         limit = int(timeout or self.shell_timeout)
         try:
             proc = subprocess.run(
