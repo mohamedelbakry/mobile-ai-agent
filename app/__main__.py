@@ -16,6 +16,7 @@ from .attachments import Attachments
 from .browser_tool import add_browser_tools
 from .cli import print_event, run_cli
 from .config import Settings, load_env_file
+from .files_tool import Outbox, add_delivery_tool, add_file_tools
 from .github_tool import add_github_tools
 from .gmail_tool import add_gmail_tools, probe as gmail_probe
 from .health import start_health_server, start_self_ping
@@ -45,6 +46,9 @@ def build(settings: Settings) -> Agent:
     add_memory_tools(tools, memory)
     schedules = ScheduleStore(db, settings.task_timezone)
     add_schedule_tools(tools, schedules)
+    outbox = Outbox()
+    add_file_tools(tools, workspace)
+    add_delivery_tool(tools, workspace, outbox)
     if settings.github_token:
         add_github_tools(tools, settings.github_token)
     if settings.browserless_api_key:
@@ -238,9 +242,13 @@ def main(argv: list[str] | None = None) -> int:
             model_api_key=settings.api_key,
             model_base_url=settings.base_url,
         )
+        def respond_to_owner(chat_id, text):
+            outbox.bind(settings.telegram_token, chat_id)
+            return sessions.respond(chat_id, text)
+
         bot = TelegramBot(
             token=settings.telegram_token,
-            respond=sessions.respond,
+            respond=respond_to_owner,
             owner_id=settings.owner_id,
             allowed_user_ids=settings.allowed_user_ids,
             attachments=attachments,
