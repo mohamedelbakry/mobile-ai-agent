@@ -9,7 +9,10 @@ Two things happen here, and neither is a security boundary:
 
 Confining paths and scrubbing the environment is not isolation. A shell command
 still runs as the same user as the agent, with that user's filesystem and
-network access. The only real boundary is the container or VM you run it in.
+network access, so it can read the agent process's own environment through
+/proc. When the host allows process namespaces, every command is put in its own
+one, which hides the agent's /proc entry from it; when the host forbids that,
+the command runs as it always did and this module says so at startup.
 """
 
 from __future__ import annotations
@@ -23,6 +26,37 @@ MAX_OUTPUT_CHARS = 8000
 # Only these variables are passed to shell commands. Anything holding a secret
 # (MODEL_API_KEY, TELEGRAM_BOT_TOKEN, ...) is dropped.
 PASS_THROUGH_ENV = ("PATH", "LANG", "LC_ALL", "TERM", "TZ", "SHELL", "USER")
+
+
+# Runs a command in its own process namespace, so /proc inside the shell holds
+# only the shell's own processes and the agent's environment is out of reach.
+ISOLATION = ("unshare", "-p", "-f", "--mount-proc", "--")
+
+_ISOLATION_CACHE: bool | None = None
+
+
+def can_isolate(runner=None) -> bool:
+    """Ask the host, once, whether it allows a process namespace."""
+    global _ISOLATION_CACHE
+    if _ISOLATION_CACHE is not None:
+        return _ISOLATION_CACHE
+    run = runner or subprocess.run
+    try:
+        probe = run(
+            [*ISOLATION, "sh", "-c", "true"],
+            capture_output=True,
+            timeout=5,
+        )
+        _ISOLATION_CACHE = getattr(probe, "returncode", 1) == 0
+    except Exception:
+        _ISOLATION_CACHE = False
+    return _ISOLATION_CACHE
+
+
+def forget_isolation() -> None:
+    """Tests only: make the next check ask again."""
+    global _ISOLATION_CACHE
+    _ISOLATION_CACHE = None
 
 
 class WorkspaceError(Exception):
@@ -166,9 +200,10 @@ class Workspace:
             raise WorkspaceError("empty command")
         guard(cmd)
         limit = int(timeout or self.shell_timeout)
+        argv = [*ISOLATION, "sh", "-lc", cmd] if can_isolate() else ["/bin/sh", "-lc", cmd]
         try:
             proc = subprocess.run(
-                ["/bin/sh", "-lc", cmd],
+                argv,
                 cwd=str(self.root),
                 env=self.env(),
                 capture_output=True,
