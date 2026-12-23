@@ -49,6 +49,17 @@ AGENT_NAME = "Sanad"
 OWNER = "Mohamed"
 
 
+def live_gmail_token(settings: Settings, store) -> str:
+    """The token his own consent minted wins over anything left in the environment.
+
+    A refresh token only appears through a consent screen while the service is
+    running, so the stored one is always the newer one. An environment value can
+    only be a leftover, and must never shadow it.
+    """
+    stored = store.get(GMAIL_SETTING_KEY) if store is not None else ""
+    return (stored or "").strip() or (settings.gmail_refresh_token or "").strip()
+
+
 def build(settings: Settings) -> Agent:
     workspace = Workspace(settings.workspace_dir, shell_timeout=settings.shell_timeout)
     tools = build_tools(
@@ -59,10 +70,12 @@ def build(settings: Settings) -> Agent:
     db = open_db(settings.memory_path, settings.turso_url, settings.turso_token)
     memory = Memory(db)
     settings_store = SettingsStore(db)
-    if not settings.gmail_refresh_token:
-        # A refresh token can only come from a consent screen while the service
-        # is already running, so it lives in the database, not the host env.
-        settings.gmail_refresh_token = settings_store.get(GMAIL_SETTING_KEY)
+    # A refresh token can only come from a consent screen while the service is
+    # already running, so the one in the database is the live one. An environment
+    # value can only be older than that, so it never wins.
+    live_token = live_gmail_token(settings, settings_store)
+    if live_token:
+        settings.gmail_refresh_token = live_token
     add_memory_tools(tools, memory)
     schedules = ScheduleStore(db, settings.task_timezone)
     add_schedule_tools(tools, schedules)
@@ -150,10 +163,12 @@ def check_model(settings: Settings) -> int:
     db = open_db(settings.memory_path, settings.turso_url, settings.turso_token)
     memory = Memory(db)
     settings_store = SettingsStore(db)
-    if not settings.gmail_refresh_token:
-        # A refresh token can only come from a consent screen while the service
-        # is already running, so it lives in the database, not the host env.
-        settings.gmail_refresh_token = settings_store.get(GMAIL_SETTING_KEY)
+    # A refresh token can only come from a consent screen while the service is
+    # already running, so the one in the database is the live one. An environment
+    # value can only be older than that, so it never wins.
+    live_token = live_gmail_token(settings, settings_store)
+    if live_token:
+        settings.gmail_refresh_token = live_token
     add_memory_tools(tools, memory)
     schedules = ScheduleStore(db, settings.task_timezone)
     add_schedule_tools(tools, schedules)

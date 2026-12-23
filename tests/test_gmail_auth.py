@@ -267,3 +267,40 @@ class ConsentTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveTokenTest(unittest.TestCase):
+    """The token his consent minted must beat any leftover environment value."""
+
+    class Store:
+        def __init__(self, value=""):
+            self.value = value
+
+        def get(self, key):
+            return self.value
+
+    class Settings:
+        def __init__(self, token=""):
+            self.gmail_refresh_token = token
+
+    def test_the_stored_token_wins_over_the_environment(self):
+        from app.__main__ import live_gmail_token
+
+        self.assertEqual(
+            live_gmail_token(self.Settings("old-from-env"), self.Store("new-from-consent")),
+            "new-from-consent",
+        )
+
+    def test_the_environment_is_used_only_when_nothing_is_stored(self):
+        from app.__main__ import live_gmail_token
+
+        self.assertEqual(
+            live_gmail_token(self.Settings("old-from-env"), self.Store("")),
+            "old-from-env",
+        )
+        self.assertEqual(live_gmail_token(self.Settings(""), self.Store("")), "")
+
+    def test_a_missing_store_does_not_crash(self):
+        from app.__main__ import live_gmail_token
+
+        self.assertEqual(live_gmail_token(self.Settings("env"), None), "env")
