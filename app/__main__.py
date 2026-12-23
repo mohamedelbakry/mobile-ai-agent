@@ -38,7 +38,7 @@ from .speech import add_speech_tool
 from .telegram_bot import TelegramBot
 from .tools import build_tools
 from .gmail_auth import SETTING_KEY as GMAIL_SETTING_KEY
-from .gmail_auth import GmailConsent, state_for
+from .gmail_auth import GmailConsent
 from .settings_store import SettingsStore
 from .webchat import start_web_chat
 from .vision import DEFAULT_MODEL as VISION_MODEL
@@ -124,7 +124,7 @@ def build(settings: Settings) -> Agent:
         settings.gmail_client_secret,
         consent_uri,
         settings_store,
-        state=state_for(settings.web_chat_token),
+        owner_email=settings.owner_email,
     )
     agent.schedules = schedules  # type: ignore[attr-defined]
     agent.devices = DeviceStore(db)  # type: ignore[attr-defined]

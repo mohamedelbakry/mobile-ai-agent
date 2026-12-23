@@ -617,18 +617,32 @@ def _make_handler(respond, status: str, token: str, agent_name: str, attach=None
                                   "application/json")
             if path == "/health":
                 return self._text(200, line + "\n")
+            if path == "/gmail/auth/start":
+                # Only the owner starts a consent, and only for a few minutes.
+                if gmail is None or not gmail.ready:
+                    return self._text(503, "gmail is not configured on this service\n")
+                if not self._authorized(self._given_key(query)):
+                    return self._text(401, "this link is the owner's to make\n")
+                try:
+                    state = gmail.start()
+                except Exception as exc:  # noqa: BLE001 - report, never leak
+                    return self._text(400, f"could not start: {str(exc)[:120]}\n")
+                return self._send(
+                    302, b"", "text/plain; charset=utf-8", {"Location": gmail.url(state)}
+                )
             if path == "/gmail/auth/callback":
-                # Google sends the person here with a code. Only the owner's own
-                # consent screen knows the state, so a stranger's code is refused.
+                # Google sends the person here with a code. The state must be one
+                # this service minted, unused and fresh, and the account that
+                # consented must be the owner's, or nothing is stored.
                 if gmail is None or not gmail.ready:
                     return self._text(503, "gmail is not configured on this service\n")
                 refused = query.get("error", [""])[0]
                 if refused:
                     return self._text(400, f"google said no: {refused[:80]}\n")
-                if not gmail.accepts_state(query.get("state", [""])[0]):
-                    return self._text(400, "that link did not come from here\n")
                 try:
-                    gmail.handle(query.get("code", [""])[0])
+                    gmail.finish(
+                        query.get("code", [""])[0], query.get("state", [""])[0]
+                    )
                 except Exception as exc:  # noqa: BLE001 - report, never leak
                     return self._text(400, f"gmail auth failed: {str(exc)[:200]}\n")
                 return self._text(200, "Sanad is connected to Gmail.\n")

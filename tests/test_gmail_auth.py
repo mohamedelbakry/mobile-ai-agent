@@ -1,8 +1,9 @@
 """The consent exchange, with Google faked.
 
-What matters here: the link carries the right parameters, the code is traded
-for a refresh token, a bad answer is refused instead of stored, and the token
-lands in the settings table where the config looks for it.
+What matters here: the link carries the right parameters, the state is random,
+single-use and short-lived, the code is traded for a refresh token, a bad answer
+is refused instead of stored, the account that consented must be the owner's,
+and the token lands in the settings table where the config looks for it.
 """
 
 import tempfile
@@ -14,12 +15,18 @@ from app.gmail_auth import (
     GmailAuthError,
     GmailConsent,
     SETTING_KEY,
+    STATE_PREFIX,
+    STATE_TTL,
+    account_email,
     authorize_url,
     exchange_code,
-    state_for,
+    exchange_tokens,
+    new_state,
 )
 from app.settings_store import SettingsStore
 from app.store import open_db
+
+OWNER = "owner@example.test"
 
 
 class FakeReply:
@@ -34,14 +41,22 @@ class FakeReply:
         return self._payload
 
 
-class FakePost:
+class FakeCall:
     def __init__(self, reply):
         self.reply = reply
         self.calls = []
 
-    def __call__(self, url, data=None, timeout=None):
-        self.calls.append({"url": url, "data": dict(data or {})})
+    def __call__(self, url, data=None, timeout=None, headers=None):
+        self.calls.append({"url": url, "data": dict(data or {}), "headers": dict(headers or {})})
         return self.reply
+
+
+def tokens_reply(refresh="rt-1", access="at-1"):
+    return FakeReply(payload={"refresh_token": refresh, "access_token": access})
+
+
+def who_reply(email):
+    return FakeReply(payload={"email": email})
 
 
 class AuthorizeUrlTest(unittest.TestCase):
@@ -63,10 +78,14 @@ class AuthorizeUrlTest(unittest.TestCase):
             parse_qs(urlparse(authorize_url("c", "r", "abc")).query)["state"], ["abc"]
         )
 
+    def test_state_is_random(self):
+        self.assertNotEqual(new_state(), new_state())
+        self.assertGreaterEqual(len(new_state()), 20)
+
 
 class ExchangeTest(unittest.TestCase):
     def test_returns_the_refresh_token(self):
-        post = FakePost(FakeReply(payload={"refresh_token": "rt-1"}))
+        post = FakeCall(tokens_reply())
         token = exchange_code("code-1", "cid", "secret", "https://x/cb", post=post)
         self.assertEqual(token, "rt-1")
         sent = post.calls[0]
@@ -75,25 +94,55 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(sent["data"]["redirect_uri"], "https://x/cb")
 
     def test_empty_code_is_refused(self):
-        post = FakePost(FakeReply(payload={"refresh_token": "rt-1"}))
+        post = FakeCall(tokens_reply())
         with self.assertRaises(GmailAuthError):
             exchange_code("   ", "cid", "secret", "https://x/cb", post=post)
         self.assertEqual(post.calls, [])
 
     def test_google_error_is_refused(self):
-        post = FakePost(FakeReply(status=400, text='{"error":"invalid_grant"}'))
+        post = FakeCall(FakeReply(status=400, text='{"error":"invalid_grant"}'))
         with self.assertRaises(GmailAuthError):
             exchange_code("code", "cid", "secret", "https://x/cb", post=post)
 
     def test_missing_refresh_token_is_refused(self):
-        post = FakePost(FakeReply(payload={"access_token": "at"}))
+        post = FakeCall(FakeReply(payload={"access_token": "at"}))
+        with self.assertRaises(GmailAuthError):
+            exchange_code("code", "cid", "secret", "https://x/cb", post=post)
+
+    def test_missing_access_token_is_refused(self):
+        post = FakeCall(FakeReply(payload={"refresh_token": "rt"}))
         with self.assertRaises(GmailAuthError):
             exchange_code("code", "cid", "secret", "https://x/cb", post=post)
 
     def test_non_json_answer_is_refused(self):
-        post = FakePost(FakeReply(payload=None))
+        post = FakeCall(FakeReply(payload=None))
         with self.assertRaises(GmailAuthError):
             exchange_code("code", "cid", "secret", "https://x/cb", post=post)
+
+    def test_tokens_are_returned_whole(self):
+        post = FakeCall(tokens_reply("rt-9", "at-9"))
+        payload = exchange_tokens("code", "cid", "secret", "https://x/cb", post=post)
+        self.assertEqual(payload["refresh_token"], "rt-9")
+        self.assertEqual(payload["access_token"], "at-9")
+
+
+class AccountTest(unittest.TestCase):
+    def test_reads_the_email(self):
+        get = FakeCall(who_reply(OWNER))
+        self.assertEqual(account_email("at", get=get), OWNER)
+        self.assertEqual(get.calls[0]["headers"]["Authorization"], "Bearer at")
+
+    def test_no_token_is_refused(self):
+        with self.assertRaises(GmailAuthError):
+            account_email("", get=FakeCall(who_reply(OWNER)))
+
+    def test_refused_by_google_is_an_error(self):
+        with self.assertRaises(GmailAuthError):
+            account_email("at", get=FakeCall(FakeReply(status=401)))
+
+    def test_no_email_in_the_answer_is_an_error(self):
+        with self.assertRaises(GmailAuthError):
+            account_email("at", get=FakeCall(FakeReply(payload={})))
 
 
 class SettingsStoreTest(unittest.TestCase):
@@ -108,64 +157,112 @@ class SettingsStoreTest(unittest.TestCase):
 
 
 class ConsentTest(unittest.TestCase):
-    def test_not_ready_without_a_store(self):
+    def make(self, store, now=1000.0, email=OWNER, refresh="rt-9"):
+        clock = {"t": now}
+        consent = GmailConsent(
+            "cid",
+            "secret",
+            "https://x/cb",
+            store,
+            owner_email=OWNER,
+            post=FakeCall(tokens_reply(refresh)),
+            get=FakeCall(who_reply(email)),
+            clock=lambda: clock["t"],
+        )
+        return consent, clock
+
+    def test_not_ready_without_the_pieces(self):
         self.assertFalse(GmailConsent("cid", "secret", "https://x/cb").ready)
         self.assertFalse(GmailConsent("", "", "", None).ready)
-
-    def test_handle_stores_the_token(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SettingsStore(open_db(Path(tmp) / "s.db"))
-            consent = GmailConsent(
-                "cid",
-                "secret",
-                "https://x/cb",
-                store,
-                post=FakePost(FakeReply(payload={"refresh_token": "rt-9"})),
+            self.assertFalse(GmailConsent("cid", "secret", "https://x/cb", store).ready)
+            self.assertTrue(
+                GmailConsent("cid", "secret", "https://x/cb", store, owner_email=OWNER).ready
             )
-            self.assertTrue(consent.ready)
-            consent.handle("code")
+
+    def test_start_stores_a_fresh_state_for_a_short_while(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SettingsStore(open_db(Path(tmp) / "s.db"))
+            consent, _ = self.make(store)
+            state = consent.start()
+            self.assertTrue(state)
+            self.assertIn("state=" + state, consent.url(state))
+            self.assertEqual(store.get(STATE_PREFIX + state), str(int(1000 + STATE_TTL)))
+
+    def test_two_starts_never_share_a_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SettingsStore(open_db(Path(tmp) / "s.db"))
+            consent, _ = self.make(store)
+            self.assertNotEqual(consent.start(), consent.start())
+
+    def test_finish_stores_the_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SettingsStore(open_db(Path(tmp) / "s.db"))
+            consent, _ = self.make(store)
+            state = consent.start()
+            self.assertEqual(consent.finish("code", state), "rt-9")
             self.assertEqual(store.get(SETTING_KEY), "rt-9")
 
-    def test_handle_does_not_store_a_bad_answer(self):
+    def test_a_state_is_single_use(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SettingsStore(open_db(Path(tmp) / "s.db"))
+            consent, _ = self.make(store)
+            state = consent.start()
+            consent.finish("code", state)
+            with self.assertRaises(GmailAuthError):
+                consent.finish("code", state)
+
+    def test_an_expired_state_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SettingsStore(open_db(Path(tmp) / "s.db"))
+            consent, clock = self.make(store)
+            state = consent.start()
+            clock["t"] = 1000 + STATE_TTL + 1
+            with self.assertRaises(GmailAuthError):
+                consent.finish("code", state)
+            self.assertEqual(store.get(SETTING_KEY), "")
+
+    def test_an_unknown_state_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SettingsStore(open_db(Path(tmp) / "s.db"))
+            consent, _ = self.make(store)
+            with self.assertRaises(GmailAuthError):
+                consent.finish("code", "made-up")
+            with self.assertRaises(GmailAuthError):
+                consent.finish("code", "")
+
+    def test_another_persons_account_is_refused_and_nothing_stored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SettingsStore(open_db(Path(tmp) / "s.db"))
+            consent, _ = self.make(store, email="stranger@example.test")
+            state = consent.start()
+            with self.assertRaises(GmailAuthError):
+                consent.finish("code", state)
+            self.assertEqual(store.get(SETTING_KEY), "")
+
+    def test_a_bad_google_answer_stores_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SettingsStore(open_db(Path(tmp) / "s.db"))
             consent = GmailConsent(
-                "cid", "secret", "https://x/cb", store,
-                post=FakePost(FakeReply(status=500, text="boom")),
+                "cid", "secret", "https://x/cb", store, owner_email=OWNER,
+                post=FakeCall(FakeReply(status=500, text="boom")),
+                get=FakeCall(who_reply(OWNER)),
             )
+            state = consent.start()
             with self.assertRaises(GmailAuthError):
-                consent.handle("code")
+                consent.finish("code", state)
             self.assertEqual(store.get(SETTING_KEY), "")
 
-
-class StateTest(unittest.TestCase):
-    def test_state_is_stable_and_short(self):
-        first = state_for("master-key")
-        self.assertEqual(first, state_for("master-key"))
-        self.assertEqual(len(first), 16)
-        self.assertNotEqual(first, state_for("other-key"))
-        self.assertEqual(state_for(""), "")
-
-    def test_a_consent_with_state_refuses_a_stranger(self):
-        consent = GmailConsent("cid", "secret", "https://x/cb", None, state="abc")
-        self.assertTrue(consent.accepts_state("abc"))
-        self.assertFalse(consent.accepts_state("zzz"))
-        self.assertFalse(consent.accepts_state(""))
-
-    def test_without_state_any_code_is_accepted(self):
-        self.assertTrue(GmailConsent("cid", "secret", "https://x/cb").accepts_state(""))
-
-    def test_url_carries_the_state(self):
-        consent = GmailConsent("cid", "secret", "https://x/cb", None, state="abc")
-        self.assertIn("state=abc", consent.url())
-
-    def test_ready_needs_a_redirect_uri(self):
-        class Store:
-            def set(self, *_a):
-                pass
-
-        self.assertFalse(GmailConsent("cid", "secret", "", Store()).ready)
-        self.assertTrue(GmailConsent("cid", "secret", "https://x/cb", Store()).ready)
+    def test_a_state_from_another_service_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mine = SettingsStore(open_db(Path(tmp) / "a.db"))
+            theirs = SettingsStore(open_db(Path(tmp) / "b.db"))
+            consent, _ = self.make(mine)
+            other, _ = self.make(theirs)
+            stranger_state = other.start()
+            with self.assertRaises(GmailAuthError):
+                consent.finish("code", stranger_state)
 
 
 if __name__ == "__main__":

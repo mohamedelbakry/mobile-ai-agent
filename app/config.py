@@ -141,6 +141,8 @@ class Settings:
     web_chat_token: str = ""
     # Where this service is reachable from outside, for OAuth redirects.
     public_url: str = ""
+    # Whose Google account may be connected: a consent from anyone else is refused.
+    owner_email: str = "al3abkary252@gmail.com"
     memory_path: Path = Path("./data/memory.db")
     task_timezone: str = "Africa/Cairo"
     turso_url: str = ""
